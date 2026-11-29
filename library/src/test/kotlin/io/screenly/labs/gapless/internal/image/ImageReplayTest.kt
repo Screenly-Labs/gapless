@@ -1,4 +1,4 @@
-package io.github._514sid.gapless.internal.image
+package io.screenly.labs.gapless.internal.image
 
 import android.graphics.Bitmap
 import android.os.Looper
@@ -7,7 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
-import io.github._514sid.gapless.internal.PlaybackItem
+import io.screenly.labs.gapless.internal.PlaybackItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
