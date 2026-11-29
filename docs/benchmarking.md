@@ -37,10 +37,6 @@ The APK is output to:
 library/build/outputs/apk/androidTest/debug/library-debug-androidTest.apk
 ```
 
-> **Note:** AGP 9 does not apply `testNamespace` for library modules, so a Gradle hook in
-> `library/build.gradle.kts` patches the generated manifest to use the valid package
-> `io.github.gapless514sid.test`. The source namespace is unchanged.
-
 ### 3. Install on the device
 
 ```bash
@@ -55,8 +51,8 @@ Replace `<device-serial>` with the value from `adb devices` (e.g. `192.168.0.244
 adb -s <device-serial> logcat -c
 
 adb -s <device-serial> shell am instrument -w \
-  -e class io.github._514sid.gapless.internal.PlaylistManagerBenchmarkTest \
-  io.github.gapless514sid.test/androidx.test.runner.AndroidJUnitRunner
+  -e class io.screenly.labs.gapless.internal.PlaylistManagerBenchmarkTest \
+  io.screenly.labs.gapless.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 ### 5. Read results
