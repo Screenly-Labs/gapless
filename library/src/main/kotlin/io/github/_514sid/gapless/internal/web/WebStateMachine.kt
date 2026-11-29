@@ -496,10 +496,10 @@ internal class WebStateMachine(
 
     private fun createWebView(slot: Int) = WebView(context).apply {
         logDebug("createWebView(): Instantiating slot $slot")
-        // Transparent, so a page that sets no background, or one only in CSS an older WebView
-        // drops, shows on its slot's colour: the asset's backgroundColor, as the bars around it
-        // do. The blank page an empty slot shows sets its own black.
-        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        // What shows behind a page that sets no background, or one only in CSS an older WebView
+        // drops: white, as in a browser. The asset's backgroundColor is for the bars around the
+        // page. The blank page an empty slot shows sets its own black.
+        setBackgroundColor(android.graphics.Color.WHITE)
 
         // Passes what it doesn't need, and what it only watches, on to the app's own client.
         val client = object : ForwardingWebViewClient() {

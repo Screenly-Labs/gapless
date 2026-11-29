@@ -9,8 +9,7 @@ package io.github._514sid.gapless
  * - [id]: a unique identifier.
  * - [uri]: a local file path, `content://` URI, or remote URL.
  * - [fit]: how content whose shape differs from the player's is fitted to it.
- * - [backgroundColor]: the colour of the bars around content that doesn't fill the player, and
- *   behind a web page that sets no background of its own.
+ * - [backgroundColor]: the colour of the bars around content that doesn't fill the player.
  * - [requestHeaders]: HTTP headers sent with the asset's requests.
  */
 public sealed interface GaplessAsset {
@@ -30,8 +29,7 @@ public sealed interface GaplessAsset {
     /**
      * The colour of the bars around content that doesn't fill the player, as ARGB, such as
      * `0xFF202020.toInt()` or `Color.White.toArgb()`. Defaults to opaque black. A transparent
-     * colour shows black, the player's own background. A [Web] page that sets no background of
-     * its own shows on it too, so give pages that expect a browser's white background white.
+     * colour shows black, the player's own background.
      */
     public val backgroundColor: Int
 

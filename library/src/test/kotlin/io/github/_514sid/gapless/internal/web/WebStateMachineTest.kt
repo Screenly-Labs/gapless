@@ -237,16 +237,12 @@ class WebStateMachineTest {
     }
 
     @Test
-    fun `a page without a background of its own shows on its slot's colour`() {
-        val white = 0xFFFFFFFF.toInt()
-        val item = page("https://example.com/a").copy(framing = Framing(backgroundColor = white))
-            .also { it.assetId = it.url }
-        machine.prepare(item)
+    fun `a page without a background of its own shows on white`() {
+        machine.prepare(page("https://example.com/a"))
 
         for (view in listOf(machine.renderState.webViewA!!, machine.renderState.webViewB!!)) {
-            assertEquals(android.graphics.Color.TRANSPARENT, shadowOf(view).backgroundColor)
+            assertEquals(android.graphics.Color.WHITE, shadowOf(view).backgroundColor)
         }
-        assertEquals(white, machine.renderState.layoutB.framing.backgroundColor)
     }
 
     @Test

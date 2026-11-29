@@ -279,8 +279,7 @@ of the panel's. Images are decoded whole for it, so keep them no larger than nee
 `backgroundColor` is ARGB and defaults to opaque black. Both fields are per asset, so each item you play brings its own: a white still can sit on
 white bars while the video after it keeps black ones. Web pages follow both fields when they have a `viewportWidth`
 and `viewportHeight` (see [Laying a page out at its own size](#laying-a-page-out-at-its-own-size)), and otherwise fill the player.
-A page that sets no background of its own shows on `backgroundColor` as well, so give a page that expects a browser's
-white background a white `backgroundColor`.
+A page that sets no background of its own shows on white, as in a browser; `backgroundColor` only colours the bars around it.
 
 **Animated images and SVG.** GIF, animated WebP and SVG load like any other image. Animated WebP needs
 Android 9 or newer; older versions show its first frame. An animation always starts from its first frame when
