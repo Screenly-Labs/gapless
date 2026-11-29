@@ -30,7 +30,7 @@ dependencies {
 }
 ```
 
-> Up to 0.2.0 the library was published as `io.github.514sid:gapless`. From 2026.11.0 it is `io.screenly.labs:gapless`, with [calendar versions](VERSIONING.md) like the other Screenly Labs projects; the Kotlin package (`io.github._514sid.gapless`) is unchanged.
+> Up to 0.2.0 the library was published as `io.github.514sid:gapless`. From 2026.11.0 it is `io.screenly.labs:gapless`, with [calendar versions](VERSIONING.md) like the other Screenly Labs projects, and the Kotlin package moved from `io.github._514sid.gapless` to `io.screenly.labs.gapless` with it. When upgrading, change your imports along with the dependency.
 
 Also available via **GitHub Packages** and **JitPack** (see [setup notes](#alternative-repositories) below).
 
@@ -499,7 +499,7 @@ app process                           :player process
 
 - A crash in the player (ExoPlayer, WebView, Coil) cannot take down the watchdog.
 - The watchdog (`WatchdogService`) is a foreground service in the main process. It holds a Binder to `PlayerService` in `:player`. When `:player` dies, `onServiceDisconnected` fires and the watchdog automatically restarts both the service and the activity.
-- Android 10 and later block activity starts from the background, so the watchdog can only reopen the player if the app may draw over other apps: `adb shell appops set io.github.gapless.sample SYSTEM_ALERT_WINDOW allow`. Without it, tapping the watchdog's notification brings the player back.
+- Android 10 and later block activity starts from the background, so the watchdog can only reopen the player if the app may draw over other apps: `adb shell appops set io.screenly.labs.gapless.sample SYSTEM_ALERT_WINDOW allow`. Without it, tapping the watchdog's notification brings the player back.
 - When the system kills the main process for memory, it restarts the watchdog with its original launch extras, so the player comes back on the same playlist. Android delays that restart, by up to several minutes after repeated kills, and the main process ranks below the player when memory runs out. On a device that runs out of memory often, make the player the home app instead, which Android restarts at once.
 - `PlayerActivity` uses `singleInstance` launch mode, so only one player instance ever exists.
 - `MainActivity` immediately calls `finish()` after starting the watchdog. It has no logic of its own.
@@ -509,7 +509,7 @@ app process                           :player process
 The app plays generated test media from `app/src/main/assets/samples/`: clips with an on-screen timer, frame counter and first and last frame markers, still images, a web page, and deliberately broken files. Pick a playlist with a launch extra:
 
 ```sh
-adb shell am start -S -n io.github.gapless.sample/.MainActivity --es playlist codecs
+adb shell am start -S -n io.screenly.labs.gapless.sample/.MainActivity --es playlist codecs
 ```
 
 `samples/README.md` lists every asset and playlist, the other extras (volume, device clock overlay), and how to regenerate the media.
