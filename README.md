@@ -4,6 +4,8 @@ A Jetpack Compose library for seamless, gapless media playback on Android. Desig
 
 Plays video, images, and web content in a continuous loop. Transitions are preloaded before the current asset ends, so the switch is instantaneous.
 
+Gapless was created by [514sid](https://github.com/514sid), who wrote and maintained it as `io.github.514sid:gapless` before it moved to Screenly Labs. See [Credits](#credits).
+
 ## Tested on
 
 | Device | Result |
@@ -24,9 +26,11 @@ Plays video, images, and web content in a continuous loop. Transitions are prelo
 
 ```kotlin
 dependencies {
-    implementation("io.github.514sid:gapless:0.0.13")
+    implementation("io.screenly.labs:gapless:2026.11.0")
 }
 ```
+
+> Up to 0.2.0 the library was published as `io.github.514sid:gapless`. From 2026.11.0 it is `io.screenly.labs:gapless`, with [calendar versions](VERSIONING.md) like the other Screenly Labs projects; the Kotlin package (`io.github._514sid.gapless`) is unchanged.
 
 Also available via **GitHub Packages** and **JitPack** (see [setup notes](#alternative-repositories) below).
 
@@ -628,7 +632,7 @@ Each media type uses a different strategy to eliminate the gap:
 ```kotlin
 repositories {
     maven {
-        url = uri("https://maven.pkg.github.com/514sid/gapless")
+        url = uri("https://maven.pkg.github.com/Screenly-Labs/gapless")
         credentials {
             username = System.getenv("GITHUB_ACTOR")
             password = System.getenv("GITHUB_TOKEN")
@@ -645,9 +649,15 @@ repositories {
 }
 
 dependencies {
-    implementation("com.github.514sid:gapless:v0.0.13")
+    implementation("com.github.Screenly-Labs:gapless:v2026.11.0")
 }
 ```
+
+---
+
+## Credits
+
+Gapless was written by **[514sid](https://github.com/514sid)**, its original author, who designed the playback engine and maintained the library up to 0.2.0 under [`514sid/gapless`](https://github.com/514sid/gapless) and the `io.github.514sid` Maven group. It is now developed at Screenly Labs, with 514sid's work as its foundation. Thank you!
 
 ---
 

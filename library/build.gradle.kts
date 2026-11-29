@@ -107,8 +107,8 @@ afterEvaluate {
 
                 pom {
                     name        = "Gapless"
-                    description = "Gapless media player composable for Android — video, image, and web assets with optional scheduling."
-                    url         = "https://github.com/514sid/gapless"
+                    description = "Gapless media player composable for Android: video, image and web assets with no black frame between them."
+                    url         = "https://github.com/Screenly-Labs/gapless"
 
                     licenses {
                         license {
@@ -122,12 +122,18 @@ afterEvaluate {
                             id   = "514sid"
                             name = "514sid"
                         }
+                        developer {
+                            id           = "screenly"
+                            name         = "Screenly"
+                            organization = "Screenly"
+                            url          = "https://github.com/Screenly-Labs"
+                        }
                     }
 
                     scm {
-                        connection          = "scm:git:git://github.com/514sid/gapless.git"
-                        developerConnection = "scm:git:ssh://github.com/514sid/gapless.git"
-                        url                 = "https://github.com/514sid/gapless"
+                        connection          = "scm:git:git://github.com/Screenly-Labs/gapless.git"
+                        developerConnection = "scm:git:ssh://github.com/Screenly-Labs/gapless.git"
+                        url                 = "https://github.com/Screenly-Labs/gapless"
                     }
                 }
             }
@@ -136,7 +142,7 @@ afterEvaluate {
         repositories {
             maven {
                 name = "GitHubPackages"
-                url  = uri("https://maven.pkg.github.com/514sid/gapless")
+                url  = uri("https://maven.pkg.github.com/Screenly-Labs/gapless")
                 credentials {
                     username = System.getenv("GITHUB_ACTOR")
                     password = System.getenv("GITHUB_TOKEN")
