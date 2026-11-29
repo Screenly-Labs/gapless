@@ -1,17 +1,54 @@
 name: Publish
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
 
 permissions:
   contents: read
-  packages: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  verify:
+    name: Verify tag
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check the tag matches VERSION
+        id: version
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          expected="$(sed -n 's/^VERSION=//p' gradle.properties)"
+          if [ "$version" != "$expected" ]; then
+            echo "::error::Tag $tag does not match VERSION=$expected in gradle.properties"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check the tag is on master
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::Tag $GITHUB_REF_NAME points at a commit that is not on master"
+            exit 1
+          fi
+
   publish_github:
     name: Publish to GitHub Packages
+    needs: verify
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -31,8 +68,9 @@ jobs:
           GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
           GPG_SIGNING_PASSWORD: ${{ secrets.GPG_SIGNING_PASSWORD }}
 
-  publish_ossrh:
-    name: Publish to OSSRH (Central Portal)
+  publish_central:
+    name: Publish to Maven Central
+    needs: verify
     runs-on: ubuntu-latest
 
     steps:
@@ -45,7 +83,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6.4.1
 
-      - name: Build Central Bundle
+      - name: Build Central bundle
         run: ./gradlew :library:publishReleasePublicationToCentralPortalBundleRepository
         env:
           GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
@@ -58,7 +96,41 @@ jobs:
 
       - name: Upload to Sonatype Central Portal
         run: |
-          curl --request POST \
+          curl --fail-with-body --request POST \
             --url "https://central.sonatype.com/api/v1/publisher/upload?publishingType=AUTOMATIC" \
-            --user "${{ secrets.OSSRH_TOKEN_KEY }}:${{ secrets.OSSRH_TOKEN_PASSWORD }}" \
+            --user "${OSSRH_TOKEN_KEY}:${OSSRH_TOKEN_PASSWORD}" \
             --form "bundle=@library/build/central-bundle.zip"
+        env:
+          OSSRH_TOKEN_KEY: ${{ secrets.OSSRH_TOKEN_KEY }}
+          OSSRH_TOKEN_PASSWORD: ${{ secrets.OSSRH_TOKEN_PASSWORD }}
+
+      - name: Keep the published AAR for the release
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: aar
+          path: library/build/central-bundle/io/screenly/labs/gapless/${{ needs.verify.outputs.version }}/gapless-${{ needs.verify.outputs.version }}.aar
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: [verify, publish_github, publish_central]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: aar
+
+      - name: Create release
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            "gapless-${VERSION}.aar"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
