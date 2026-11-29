@@ -655,6 +655,12 @@ dependencies {
 
 ---
 
+## Releasing
+
+Releases are published from git tags: merge a PR that sets `VERSION` in `gradle.properties`, then push a matching `v<VERSION>` tag from `master` (e.g. `v2026.11.0`). The **Publish** workflow checks the tag against `VERSION`, publishes to Maven Central and GitHub Packages, and creates the GitHub Release with generated notes and the AAR attached. See [VERSIONING.md](VERSIONING.md#releasing) for the full steps.
+
+---
+
 ## Credits
 
 Gapless was written by **[514sid](https://github.com/514sid)**, its original author, who designed the playback engine and maintained the library up to 0.2.0 under [`514sid/gapless`](https://github.com/514sid/gapless) and the `io.github.514sid` Maven group. It is now developed at Screenly Labs, with 514sid's work as its foundation. Thank you!
