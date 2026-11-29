@@ -24,11 +24,11 @@ Plays video, images, and web content in a continuous loop. Transitions are prelo
 
 ```kotlin
 dependencies {
-    implementation("io.screenly.labs:gapless:0.3.0")
+    implementation("io.screenly.labs:gapless:2026.11.0")
 }
 ```
 
-> Up to 0.2.0 the library was published as `io.github.514sid:gapless`. From 0.3.0 it is `io.screenly.labs:gapless`; the Kotlin package (`io.github._514sid.gapless`) is unchanged.
+> Up to 0.2.0 the library was published as `io.github.514sid:gapless`. From 2026.11.0 it is `io.screenly.labs:gapless`, with [calendar versions](VERSIONING.md) like the other Screenly Labs projects; the Kotlin package (`io.github._514sid.gapless`) is unchanged.
 
 Also available via **GitHub Packages** and **JitPack** (see [setup notes](#alternative-repositories) below).
 
@@ -647,7 +647,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.github.Screenly-Labs:gapless:v0.3.0")
+    implementation("com.github.Screenly-Labs:gapless:v2026.11.0")
 }
 ```
 
