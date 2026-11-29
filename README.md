@@ -4,6 +4,8 @@ A Jetpack Compose library for seamless, gapless media playback on Android. Desig
 
 Plays video, images, and web content in a continuous loop. Transitions are preloaded before the current asset ends, so the switch is instantaneous.
 
+Gapless was created by [514sid](https://github.com/514sid), who wrote and maintained it as `io.github.514sid:gapless` before it moved to Screenly Labs. See [Credits](#credits).
+
 ## Tested on
 
 | Device | Result |
@@ -650,6 +652,12 @@ dependencies {
     implementation("com.github.Screenly-Labs:gapless:v2026.11.0")
 }
 ```
+
+---
+
+## Credits
+
+Gapless was written by **[514sid](https://github.com/514sid)**, its original author, who designed the playback engine and maintained the library up to 0.2.0 under [`514sid/gapless`](https://github.com/514sid/gapless) and the `io.github.514sid` Maven group. It is now developed at Screenly Labs, with 514sid's work as its foundation. Thank you!
 
 ---
 
