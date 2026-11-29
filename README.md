@@ -24,9 +24,11 @@ Plays video, images, and web content in a continuous loop. Transitions are prelo
 
 ```kotlin
 dependencies {
-    implementation("io.github.514sid:gapless:0.0.13")
+    implementation("io.screenly.labs:gapless:0.3.0")
 }
 ```
+
+> Up to 0.2.0 the library was published as `io.github.514sid:gapless`. From 0.3.0 it is `io.screenly.labs:gapless`; the Kotlin package (`io.github._514sid.gapless`) is unchanged.
 
 Also available via **GitHub Packages** and **JitPack** (see [setup notes](#alternative-repositories) below).
 
@@ -628,7 +630,7 @@ Each media type uses a different strategy to eliminate the gap:
 ```kotlin
 repositories {
     maven {
-        url = uri("https://maven.pkg.github.com/514sid/gapless")
+        url = uri("https://maven.pkg.github.com/Screenly-Labs/gapless")
         credentials {
             username = System.getenv("GITHUB_ACTOR")
             password = System.getenv("GITHUB_TOKEN")
@@ -645,7 +647,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.github.514sid:gapless:v0.0.13")
+    implementation("com.github.Screenly-Labs:gapless:v0.3.0")
 }
 ```
 
