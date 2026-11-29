@@ -14,7 +14,7 @@ INTERVAL=${2:-300}
 SERIAL=${ANDROID_SERIAL:-$(adb devices | awk 'NR>1 && $2=="device"{print $1; exit}')}
 EXTRAS=${SOAK_EXTRAS:-"--ef volume 0"}
 PLAYLIST=${SOAK_PLAYLIST:-soak}
-PKG=io.github.gapless.sample
+PKG=io.screenly.labs.gapless.sample
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${SOAK_OUT:-soak-$(date +%Y%m%d-%H%M)}
 

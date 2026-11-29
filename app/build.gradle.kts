@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "io.github.gapless.sample"
+    namespace = "io.screenly.labs.gapless.sample"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
-        applicationId = "io.github.gapless.sample"
+        applicationId = "io.screenly.labs.gapless.sample"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.compileSdk.get().toInt()
         versionCode = 1

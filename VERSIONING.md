@@ -14,7 +14,7 @@ YYYY.0M.SEQ
 
 Examples: `2026.11.0`, `2026.11.1`, `2026.12.0`.
 
-Up to `0.2.0` the library used semantic versions under `io.github.514sid:gapless`. Calendar versions sort after them, so dependency tools see `2026.11.0` as newer.
+Up to `0.2.0` the library used semantic versions under `io.github.514sid:gapless`, with the Kotlin package `io.github._514sid.gapless`. From `2026.11.0` the package is `io.screenly.labs.gapless`. Calendar versions sort after those semantic versions, so dependency tools see `2026.11.0` as newer.
 
 A calendar version says when, not what: read the release notes before upgrading, as the API can change in any release.
 

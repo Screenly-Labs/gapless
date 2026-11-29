@@ -102,13 +102,13 @@ def main():
         elif tag == "AndroidRuntime" and "FATAL EXCEPTION" in msg:
             fatal_at = f"{day} {clock}"
         elif tag == "AndroidRuntime" and fatal_at and msg.startswith("Process: "):
-            if msg.startswith("Process: io.github.gapless"):  # Other apps crash too.
+            if msg.startswith("Process: io.screenly.labs.gapless"):  # Other apps crash too.
                 crashes.append(fatal_at)
             fatal_at = None
-        elif tag == "ActivityManager" and "ANR in io.github.gapless" in msg:
+        elif tag == "ActivityManager" and "ANR in io.screenly.labs.gapless" in msg:
             anrs += 1
         elif ("lowmemorykiller" in tag or tag == "lmkd" or tag == "ActivityManager") \
-                and "io.github.gapless" in msg and ("Kill" in msg or "kill" in msg):
+                and "io.screenly.labs.gapless" in msg and ("Kill" in msg or "kill" in msg):
             lmk_kills["player" if ":player" in msg else "main"] += 1
 
     # The hold at a video cut: how long after a clip's scheduled end the next one began. Cuts with

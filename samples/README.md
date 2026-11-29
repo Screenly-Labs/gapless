@@ -22,7 +22,7 @@ Launch with `--ez clock true` to draw the device's uptime clock in the bottom ri
 ## Playing a playlist
 
 ```sh
-adb shell am start -S -n io.github.gapless.sample/.MainActivity --es playlist codecs
+adb shell am start -S -n io.screenly.labs.gapless.sample/.MainActivity --es playlist codecs
 ```
 
 `-S` stops the running app first. `PlayerActivity` is single-instance, so the new playlist only takes effect on a fresh start. Other extras:
@@ -139,8 +139,8 @@ Each of these should end in a `PlaybackError` or `PreloadError` (or, for some, p
 Two or more devices on the same network can play one playlist in step, as for a video wall or screens side by side. Start the leader first; it picks the playlist for everyone:
 
 ```sh
-adb -s <leader> shell am start -S -n io.github.gapless.sample/.MainActivity --es sync leader --es playlist mixed --ez clock true
-adb -s <follower> shell am start -S -n io.github.gapless.sample/.MainActivity --es sync <leader address> --ez clock true
+adb -s <leader> shell am start -S -n io.screenly.labs.gapless.sample/.MainActivity --es sync leader --es playlist mixed --ez clock true
+adb -s <follower> shell am start -S -n io.screenly.labs.gapless.sample/.MainActivity --es sync <leader address> --ez clock true
 ```
 
 The devices agree on a clock over UDP port 47800: each follower asks the leader for its time about once a second and keeps the exchange with the shortest round trip, as NTP does, and the leader's reply also carries the playlist and when its first slot starts. From then on each device works out the same schedule on its own (slot n starts at the session start plus the durations before it), stages the next asset while the current one plays, and cuts to it when its slot starts. No messages are sent per cut, so a follower that drops off the network keeps playing in step for as long as the clocks agree, and one that starts late joins at the next slot. A failed asset isn't skipped; the device waits for the next slot like the others. Both clocks are monotonic, so the TV correcting its wall clock doesn't move the schedule.

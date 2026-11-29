@@ -6,10 +6,7 @@ plugins {
 }
 
 android {
-    // Must be a valid Android package name (no segment may start with "_"), or AAPT rejects the
-    // release manifest. It only names the generated manifest package: the library has no
-    // resources, and the Kotlin sources keep the io.github._514sid.gapless package.
-    namespace = "io.github.gapless514sid"
+    namespace = "io.screenly.labs.gapless"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
@@ -42,7 +39,7 @@ kotlin {
     // Public declarations must state their visibility, so internals can't leak into the API by accident.
     explicitApi()
     // The library itself uses its experimental API freely; only callers have to opt in.
-    compilerOptions { optIn.add("io.github._514sid.gapless.ExperimentalGaplessApi") }
+    compilerOptions { optIn.add("io.screenly.labs.gapless.ExperimentalGaplessApi") }
 }
 
 /** The Android runtime jar Robolectric runs on, resolved by Gradle. See the test task below. */
