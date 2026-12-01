@@ -26,11 +26,11 @@ Gapless was created by [514sid](https://github.com/514sid), who wrote and mainta
 
 ```kotlin
 dependencies {
-    implementation("io.screenly.labs:gapless:2026.11.0")
+    implementation("io.screenly.labs:gapless:2026.12.0")
 }
 ```
 
-> Up to 0.2.0 the library was published as `io.github.514sid:gapless`. From 2026.11.0 it is `io.screenly.labs:gapless`, with [calendar versions](VERSIONING.md) like the other Screenly Labs projects, and the Kotlin package moved from `io.github._514sid.gapless` to `io.screenly.labs.gapless` with it. When upgrading, change your imports along with the dependency.
+> Up to 0.2.0 the library was published as `io.github.514sid:gapless`. From 2026.11.0 it is `io.screenly.labs:gapless`, with [calendar versions](VERSIONING.md) like the other Screenly Labs projects. From 2026.12.0 the Kotlin package moved from `io.github._514sid.gapless` to `io.screenly.labs.gapless` (2026.11.0 still used the old package). When upgrading, change your imports along with the dependency.
 
 Also available via **GitHub Packages** and **JitPack** (see [setup notes](#alternative-repositories) below).
 
@@ -650,7 +650,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.github.Screenly-Labs:gapless:v2026.11.0")
+    implementation("com.github.Screenly-Labs:gapless:v2026.12.0")
 }
 ```
 
