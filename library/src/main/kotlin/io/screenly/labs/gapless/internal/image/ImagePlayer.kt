@@ -7,6 +7,7 @@ import android.graphics.drawable.Animatable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -132,22 +133,27 @@ private fun ImageSlot(
             .background(Color(slot?.framing?.backgroundColor ?: Framing.BLACK)),
         contentAlignment = Alignment.Center
     ) {
-        AsyncImage(
-            model = request,
-            contentDescription = null,
-            contentScale = slot?.framing?.contentScale ?: ContentScale.Fit,
-            modifier = Modifier.fillMaxSize(),
-            onSuccess = { success ->
-                animation.drawable = success.result.image.asDrawable(context.resources) as? Animatable
-                if (slot != null) onDisplayed(slot)
-            },
-            onError = { error ->
-                if (slot != null) {
-                    val throwable = error.result.throwable
-                    onDisplayError(slot, throwable.message ?: throwable.javaClass.simpleName)
-                }
-            },
-        )
+        // Coil compares requests by what they load, so a request for the image the slot showed
+        // last time counts as unchanged: it wouldn't load again and onSuccess wouldn't report the
+        // new play. A new AsyncImage per play loads it again, from the memory cache.
+        key(loadedSlot?.playbackId) {
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                contentScale = slot?.framing?.contentScale ?: ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+                onSuccess = { success ->
+                    animation.drawable = success.result.image.asDrawable(context.resources) as? Animatable
+                    if (slot != null) onDisplayed(slot)
+                },
+                onError = { error ->
+                    if (slot != null) {
+                        val throwable = error.result.throwable
+                        onDisplayError(slot, throwable.message ?: throwable.javaClass.simpleName)
+                    }
+                },
+            )
+        }
     }
 }
 
