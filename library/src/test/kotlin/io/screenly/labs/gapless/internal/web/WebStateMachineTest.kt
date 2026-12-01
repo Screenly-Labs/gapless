@@ -237,6 +237,24 @@ class WebStateMachineTest {
     }
 
     @Test
+    fun `a page without a background of its own shows on white`() {
+        machine.prepare(page("https://example.com/a"))
+
+        for (view in listOf(machine.renderState.webViewA!!, machine.renderState.webViewB!!)) {
+            assertEquals(android.graphics.Color.WHITE, shadowOf(view).backgroundColor)
+        }
+    }
+
+    @Test
+    fun `the app's function can give pages another background`() {
+        val m = machineWith { it.setBackgroundColor(android.graphics.Color.BLACK) }
+        m.prepare(page("https://example.com/a"))
+
+        assertEquals(android.graphics.Color.BLACK, shadowOf(m.renderState.webViewB!!).backgroundColor)
+        m.release()
+    }
+
+    @Test
     fun `what the library depends on is put back if the app's function takes it away`() {
         var original: WebViewClient? = null
         val m = machineWith { view ->
