@@ -200,6 +200,71 @@ class DualVideoStateMachineTest {
     }
 
     @Test
+    fun `with hard cuts on, a staged clip opens no decoder until its cut`() {
+        start(GaplessVideoConfig(hardCuts = true))
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        assertTrue("the first clip still opens its decoder", pa.prepares > 0)
+
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+        assertEquals("the next clip is parked", 0, pb.preparesSinceMedia)
+        assertTrue("the parked clip reports ready so the cut isn't held up", engine.isNextReady)
+
+        val shown = engine.renderState.activeSlot
+        engine.play(b)
+        assertNull("the outgoing clip gives up its decoder", pa.uri)
+        assertEquals("the incoming clip opens its decoder at the cut", 1, pb.preparesSinceMedia)
+        assertEquals("the old frame stays up until the new clip draws", shown, engine.renderState.activeSlot)
+
+        pb.firstFrame()
+        assertEquals(1 - shown, engine.renderState.activeSlot)
+    }
+
+    @Test
+    fun `with hard cuts on, a clip that fails at its cut is reported and hard cuts stay on`() {
+        start(GaplessVideoConfig(hardCuts = true))
+        playFirst(video("a"))
+        val b = video("b")
+        engine.prepare(b)
+        engine.play(b)
+
+        // The other slot is empty, so retrying can't help, but the clip still gets its retries
+        // before it is reported; a rebuild on the last one gives it a new player.
+        repeat(10) {
+            if (errors.isEmpty()) {
+                playerOf(b).error(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED)
+                idle(30_000)
+            }
+        }
+        assertEquals(1, errors.size)
+
+        // Nothing plays now, so the next clip may open its decoder; the one after it is parked.
+        val c = video("c")
+        engine.prepare(c)
+        engine.play(c)
+        playerOf(c).firstFrame()
+        val d = video("d")
+        engine.prepare(d)
+        assertEquals("the clip after it is parked", 0, playerOf(d).preparesSinceMedia)
+        assertTrue(engine.isNextReady)
+    }
+
+    @Test
+    fun `with hard cuts on, clearing playback keeps hard cuts`() {
+        start(GaplessVideoConfig(hardCuts = true))
+        playFirst(video("a"))
+        engine.clear()
+
+        playFirst(video("b"))
+        val c = video("c")
+        engine.prepare(c)
+        assertEquals(0, playerOf(c).preparesSinceMedia)
+    }
+
+    @Test
     fun `losing the playing clip's decoder hard cuts once without starting a trial`() {
         start()
         val a = video("a")

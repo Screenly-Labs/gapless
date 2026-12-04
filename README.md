@@ -147,6 +147,7 @@ GaplessPlayer(
         bufferForPlaybackMs                 = 1_000,
         bufferForPlaybackAfterRebufferMs    = 2_000,
         targetBufferBytes                   = 64 * 1024 * 1024,
+        hardCuts                            = true,
     ),
     webConfig    = GaplessWebConfig(           // optional; shown with non-default values
         enableChromeDebugging  = true,         // enable for development builds
@@ -366,6 +367,9 @@ Video failures are retried inside the player before you hear about them:
 - Some devices can't run two hardware decoders at once, which seamless cuts need. When the second decoder fails to open, the player switches to hard cuts: the old clip
   holds its last frame while the new one starts, instead of failing. If the new clip's decoder still won't
   open once the old one is released, the clip was the problem: it is reported and seamless cuts resume.
+- On some devices two decoders open but running them together goes wrong in other ways, such as glitches, a
+  crashed media service or a hung decoder. For those, `hardCuts = true` makes every video-to-video cut a hard
+  cut from the start: the next clip is not loaded while another plays, and its decoder opens at the cut.
 
 What still reaches you:
 

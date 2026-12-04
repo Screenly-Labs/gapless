@@ -109,8 +109,12 @@ internal class DualVideoStateMachine(
     /** During a hard cut, the slot to show once it draws its first frame; -1 otherwise. */
     private var pendingFlip = -1
 
-    /** Set once the device fails to run two decoders at once; from then on cuts are hard cuts. */
-    private var singleDecoderMode = false
+    /**
+     * Set once the device fails to run two decoders at once, or from the start when the config asks
+     * for hard cuts; from then on cuts are hard cuts. When the config asks, no trial is ever started,
+     * so nothing turns it off.
+     */
+    private var singleDecoderMode = config.hardCuts
 
     /**
      * The parked clip whose decoder error turned on [singleDecoderMode]. The switch stays
