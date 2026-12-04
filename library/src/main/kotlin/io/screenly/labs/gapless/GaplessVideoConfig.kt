@@ -23,6 +23,13 @@ package io.screenly.labs.gapless
  * above allow. Buffers are on the Java heap, and there are two players, so this
  * bounds video memory at about twice this value. Defaults to 32 MB, about 5 seconds of 50 Mbps 4K.
  * Zero or negative uses Media3's own limit of up to about 144 MB per player.
+ * @param hardCuts Never load the next clip while another one plays: every cut from one video to
+ * another is a hard cut, where the outgoing clip holds its last frame while the next clip's decoder
+ * opens. [GaplessController.prepareNext] still accepts a video, but opens nothing until the cut.
+ * Off by default. The player already switches to hard cuts on its own when a second decoder fails to
+ * open; turn this on for devices where running two decoders at once doesn't fail but goes wrong
+ * another way, such as glitches, a crashed media service or a hung decoder. Cuts to images and web
+ * pages are unaffected, as is the first clip given to [GaplessController.start].
  */
 public data class GaplessVideoConfig(
     val enableDecoderFallback: Boolean = false,
@@ -32,4 +39,5 @@ public data class GaplessVideoConfig(
     val bufferForPlaybackAfterRebufferMs: Int = 1_000,
     val stallTimeoutMs: Long = 15_000,
     val targetBufferBytes: Int = 32 * 1024 * 1024,
+    val hardCuts: Boolean = false,
 )
