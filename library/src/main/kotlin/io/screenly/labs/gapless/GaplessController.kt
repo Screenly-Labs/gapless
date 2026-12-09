@@ -188,7 +188,10 @@ public class GaplessController(
         intents.trySend(Intent.Play(asset, startAtMs))
     }
 
-    /** Stops playback and forgets the current and staged assets. [start] resumes. */
+    /**
+     * Stops playback: the player goes black and silent, and the current and staged assets are
+     * forgotten. No event is emitted for the asset taken off the screen. [start] resumes.
+     */
     public fun stop() {
         intents.trySend(Intent.Stop)
     }
@@ -354,6 +357,8 @@ public class GaplessController(
         preparedAsset = null
         preparedItem = null
         _currentState.value = null
+        // Without this the player would go on showing the last asset, sound included.
+        commandChannel.trySend(PlayerCommand.Stop)
     }
 
     private fun handlePlaybackError(message: String) {
