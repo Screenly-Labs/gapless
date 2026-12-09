@@ -97,6 +97,12 @@ internal class WebStateMachine(
 
     private var debuggingConfigured = false
 
+    /**
+     * How far the player is turned, in degrees clockwise. Pages loaded from then on are told the
+     * screen is turned too; see [screenRotationScript].
+     */
+    var pageRotation: Int = 0
+
     var renderState by mutableStateOf(WebPlayerState())
         private set
 
@@ -183,6 +189,7 @@ internal class WebStateMachine(
         setLayout(slot, WebLayout(item?.viewport, item?.framing ?: Framing()))
         val view = views[slot] ?: return
         val scripts = listOfNotNull(
+            pageRotation.takeIf { item != null && it != 0 }?.let { screenRotationScript(it) to setOf("*") },
             item?.viewport?.let { viewportScript(it) to setOf("*") },
             item?.javaScript?.let { it to item.javaScriptOrigins },
         )
@@ -517,6 +524,7 @@ internal class WebStateMachine(
                     val item = slotItems[slot]
                     // Without document start scripts, this is the earliest the script can run.
                     if (item != null && !documentStartScripts) {
+                        if (pageRotation != 0) view.evaluateJavascript(screenRotationScript(pageRotation), null)
                         item.viewport?.let { view.evaluateJavascript(viewportScript(it), null) }
                         val script = item.javaScript
                         if (script != null && originAllowed(url, item.javaScriptOrigins)) {
@@ -645,6 +653,59 @@ internal fun viewportScript(viewport: ContentSize): String {
           apply();
           new MutationObserver(apply).observe(document.documentElement,
               { childList: true, subtree: true, attributes: true, attributeFilter: ['content'] });
+        })();
+    """.trimIndent()
+}
+
+/**
+ * Tells a page the screen is turned [degrees] clockwise, as the player shows it.
+ *
+ * WebView only knows the display, so in a player turned 90 or 270 degrees a page laid out portrait
+ * still read a landscape `screen.width` and `screen.height`, `screen.orientation` and
+ * `window.orientation`. This swaps the screen's width and height for a quarter turn and moves the
+ * orientation on by [degrees]: on a landscape TV, 90 reads `portrait-primary` and 180
+ * `landscape-secondary`. Media queries on the device's size can't be changed from a script and
+ * still describe the display; `orientation` and the other viewport queries were already right.
+ */
+internal fun screenRotationScript(degrees: Int): String {
+    val turn = ((degrees / 90) % 4 + 4) % 4
+    return """
+        (function () {
+          var turn = $turn;
+          if (!turn) return;
+          function getter(obj, name) {
+            for (var p = obj; p; p = Object.getPrototypeOf(p)) {
+              var d = Object.getOwnPropertyDescriptor(p, name);
+              if (d && d.get) return function () { return d.get.call(obj); };
+            }
+            return null;
+          }
+          function define(obj, name, get) {
+            try { Object.defineProperty(obj, name, { get: get, configurable: true, enumerable: true }); } catch (e) {}
+          }
+          var s = window.screen;
+          if (turn % 2) {
+            var w = getter(s, 'width'), h = getter(s, 'height');
+            var aw = getter(s, 'availWidth'), ah = getter(s, 'availHeight');
+            if (w && h) { define(s, 'width', h); define(s, 'height', w); }
+            if (aw && ah) { define(s, 'availWidth', ah); define(s, 'availHeight', aw); }
+          }
+          var types = ['landscape-primary', 'portrait-primary', 'landscape-secondary', 'portrait-secondary'];
+          var o = s.orientation, type = o && getter(o, 'type'), angle = o && getter(o, 'angle');
+          if (type && angle) {
+            define(o, 'type', function () {
+              var i = types.indexOf(type());
+              return i < 0 ? type() : types[(i + turn) % 4];
+            });
+            define(o, 'angle', function () { return (angle() + turn * 90) % 360; });
+          }
+          var wo = typeof window.orientation === 'number' && getter(window, 'orientation');
+          if (wo) {
+            define(window, 'orientation', function () {
+              var a = (wo() + turn * 90) % 360;
+              return a > 180 ? a - 360 : a;
+            });
+          }
         })();
     """.trimIndent()
 }

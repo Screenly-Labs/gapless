@@ -188,6 +188,36 @@ class WebStateMachineTest {
     }
 
     @Test
+    fun `a page in a turned player is told the screen is turned, in any origin`() {
+        machine.pageRotation = 90
+        val item = PlaybackItem.Web("https://example.com/board").also { it.assetId = "board" }
+        machine.prepare(item)
+        val view = machine.renderState.webViewB!!
+
+        painted(view, "https://login.other.com/")
+        assertEquals(screenRotationScript(90), shadowOf(view).lastEvaluatedJavascript)
+    }
+
+    @Test
+    fun `a page in an unturned player gets no screen script`() {
+        val item = PlaybackItem.Web("https://example.com/board").also { it.assetId = "board" }
+        machine.prepare(item)
+        val view = machine.renderState.webViewB!!
+
+        painted(view, item.url)
+        assertNull(shadowOf(view).lastEvaluatedJavascript)
+    }
+
+    @Test
+    fun `the screen script turns by quarter turns, either way`() {
+        assertTrue(screenRotationScript(90).contains("var turn = 1;"))
+        assertTrue(screenRotationScript(180).contains("var turn = 2;"))
+        assertTrue(screenRotationScript(270).contains("var turn = 3;"))
+        assertTrue(screenRotationScript(-90).contains("var turn = 3;"))
+        assertTrue(screenRotationScript(360).contains("var turn = 0;"))
+    }
+
+    @Test
     fun `the viewport script sets the page's width in CSS pixels`() {
         val script = viewportScript(ContentSize(1920f, 1080f))
         assertTrue(script.contains("'width=1920'"))
