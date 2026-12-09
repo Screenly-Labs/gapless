@@ -112,6 +112,12 @@ public class GaplessController(
     private var transitionJob: Job? = null
     private var generation: Long = 0L
 
+    // A start() or an unstaged play() is waiting for its own asset to load in the player's one
+    // hidden slot. A prepareNext() that arrives meanwhile is held here until the cut, because
+    // staging it now would load it over the asset being waited for.
+    private var waitingForOwnLoad = false
+    private var heldPrepare: GaplessAsset? = null
+
     // What the player last reported on screen, which is what Ended refers to. The current item
     // may not be on screen yet: it waits in pendingShow until the player reports it.
     private var shownAsset: GaplessAsset? = null
@@ -238,7 +244,11 @@ public class GaplessController(
             is Intent.PrepareNext -> stagePrepare(intent.asset)
             is Intent.Play -> handlePlay(intent.asset, intent.startAtMs)
             is Intent.ReadyToPlay -> {
-                if (intent.generation == generation) commitPlay(intent.asset, intent.item)
+                if (intent.generation == generation) {
+                    commitPlay(intent.asset, intent.item)
+                    waitingForOwnLoad = false
+                    stageHeldPrepare()
+                }
             }
             is Intent.Stop -> handleStop()
             is Intent.PreloadMissed -> {
@@ -260,6 +270,8 @@ public class GaplessController(
     private fun handleStart(asset: GaplessAsset) {
         generation++
         transitionJob?.cancel()
+        waitingForOwnLoad = true
+        heldPrepare = null
 
         val item = toPlaybackItem(asset).also { it.preparedAt = System.currentTimeMillis() }
         preparedAsset = asset
@@ -279,6 +291,10 @@ public class GaplessController(
     }
 
     private fun stagePrepare(asset: GaplessAsset) {
+        if (waitingForOwnLoad) {
+            heldPrepare = asset
+            return
+        }
         val item = toPlaybackItem(asset).also { it.preparedAt = System.currentTimeMillis() }
         preparedAsset = asset
         preparedItem = item
@@ -287,9 +303,19 @@ public class GaplessController(
         _events.tryEmit(GaplessEvent.Preloading(asset))
     }
 
+    /** Stages the asset a prepareNext() asked for while a cut was waiting, now that the wait is over. */
+    private fun stageHeldPrepare() {
+        val held = heldPrepare ?: return
+        heldPrepare = null
+        stagePrepare(held)
+    }
+
     private fun handlePlay(asset: GaplessAsset, startAtMs: Long?) {
         generation++
         transitionJob?.cancel()
+        // This play supersedes a waiting one, and what was held for after it.
+        waitingForOwnLoad = false
+        heldPrepare = null
 
         val prepared = preparedItem?.takeIf { preparedAsset?.id == asset.id }
         if (prepared != null) {
@@ -306,6 +332,7 @@ public class GaplessController(
         item.anchor(startAtMs)
         preparedAsset = asset
         preparedItem = item
+        waitingForOwnLoad = true
         commandChannel.trySend(PlayerCommand.Prepare(item))
         _events.tryEmit(GaplessEvent.Preloading(asset))
 
@@ -345,6 +372,9 @@ public class GaplessController(
             currentAsset = null
             currentItem = null
         }
+        // The wait is over, so the hidden slot is free for what was held.
+        waitingForOwnLoad = false
+        stageHeldPrepare()
     }
 
     private fun handleStop() {
@@ -356,6 +386,8 @@ public class GaplessController(
         currentItem = null
         preparedAsset = null
         preparedItem = null
+        waitingForOwnLoad = false
+        heldPrepare = null
         _currentState.value = null
         // Without this the player would go on showing the last asset, sound included.
         commandChannel.trySend(PlayerCommand.Stop)
@@ -374,6 +406,8 @@ public class GaplessController(
         currentAsset = null
         currentItem = null
         _currentState.value = null
+        waitingForOwnLoad = false
+        stageHeldPrepare()
     }
 
     /**

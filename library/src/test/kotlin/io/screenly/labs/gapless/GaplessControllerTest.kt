@@ -210,6 +210,75 @@ class GaplessControllerTest {
     }
 
     @Test
+    fun `prepareNext during a waiting play is held until the cut, then staged`() = runTest {
+        val h = started(video("a"))
+        val b = video("b")
+        val c = video("c")
+
+        h.controller.play(b)
+        h.controller.prepareNext(c)
+        runCurrent()
+        // The hidden slot stays with the asset being waited for.
+        assertEquals(listOf("a", "b"), h.prepares.map { it.assetId })
+
+        h.ready += h.lastPrepared().playbackId
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(b, h.current)
+        assertEquals(listOf("a", "b", "c"), h.prepares.map { it.assetId })
+
+        val staged = h.lastPrepared()
+        h.controller.play(c)
+        runCurrent()
+        assertEquals(c, h.current)
+        assertSame(staged, h.plays.last()) // cut to without another load
+    }
+
+    @Test
+    fun `prepareNext during start's preload window is held until the first asset shows`() = runTest {
+        val h = Harness(this)
+        h.controller.start(video("a"))
+        h.controller.prepareNext(video("b"))
+        runCurrent()
+        assertEquals(listOf("a"), h.prepares.map { it.assetId })
+
+        advanceTimeBy(preloadMs + 1)
+        runCurrent()
+        assertEquals("a", h.current?.id)
+        assertEquals(listOf("a", "b"), h.prepares.map { it.assetId })
+    }
+
+    @Test
+    fun `a held prepareNext is staged when the asset being waited for fails`() = runTest {
+        val h = started(video("a"))
+
+        h.controller.play(video("b"))
+        h.controller.prepareNext(video("c"))
+        runCurrent()
+        h.controller.onPreloadError("b", "404")
+        settle()
+
+        assertEquals("a", h.current?.id)
+        assertEquals(listOf("a", "b", "c"), h.prepares.map { it.assetId })
+    }
+
+    @Test
+    fun `a newer play drops the prepareNext held for the one it supersedes`() = runTest {
+        val h = started(video("a"))
+
+        h.controller.play(video("b"))
+        h.controller.prepareNext(video("c"))
+        h.controller.play(video("d"))
+        runCurrent()
+        h.ready += h.lastPrepared().playbackId
+        advanceTimeBy(100)
+        runCurrent()
+
+        assertEquals("d", h.current?.id)
+        assertEquals(listOf("a", "b", "d"), h.prepares.map { it.assetId })
+    }
+
+    @Test
     fun `readiness of a different item does not release the wait`() = runTest {
         val h = started(video("a"))
         h.ready += h.plays.single().playbackId // the item on screen is ready, the new one is not
