@@ -284,6 +284,108 @@ class WebStateMachineTest {
         m.release()
     }
 
+    // Refreshing the page on screen
+
+    /** Prepares, paints and plays a page that reloads every [intervalMs]; it ends up in slot B. */
+    private fun playRefreshing(intervalMs: Long): PlaybackItem.Web {
+        val item = PlaybackItem.Web("https://example.com/board", refreshIntervalMs = intervalMs).also { it.assetId = "board" }
+        machine.prepare(item)
+        painted(machine.renderState.webViewB!!, item.url)
+        machine.play(item)
+        scope.testScheduler.advanceTimeBy(151) // the old slot is blanked, then the refresh loop starts
+        scope.testScheduler.runCurrent()
+        return item
+    }
+
+    @Test
+    fun `a refresh that is under way doesn't wipe the next page staged over it`() {
+        playRefreshing(intervalMs = 1_000)
+        scope.testScheduler.advanceTimeBy(1_001) // the refresh starts loading into slot A
+        scope.testScheduler.runCurrent()
+        val next = PlaybackItem.Web("https://example.com/next", waitForReady = true).also { it.assetId = "next" }
+
+        machine.prepare(next)
+        scope.testScheduler.runCurrent() // the cancelled refresh unwinds
+        val view = machine.renderState.webViewA!!
+        painted(view, next.url)
+
+        assertFalse("the staged page still waits for its ready call", machine.pageCommitted)
+        callReady(view)
+        assertTrue(machine.pageCommitted)
+    }
+
+    // Which page an error belongs to
+
+    private fun httpError(view: WebView, url: String, status: Int = 502) {
+        val request = object : WebResourceRequest {
+            override fun getUrl() = android.net.Uri.parse(url)
+            override fun isForMainFrame() = true
+            override fun isRedirect() = false
+            override fun hasGesture() = false
+            override fun getMethod() = "GET"
+            override fun getRequestHeaders() = emptyMap<String, String>()
+        }
+        val response = WebResourceResponse("text/html", "utf-8", status, "Error", emptyMap(), "".byteInputStream())
+        shadowOf(view).webViewClient.onReceivedHttpError(view, request, response)
+    }
+
+    /** Puts [url] on screen in slot B, staged and painted first. */
+    private fun show(url: String): PlaybackItem.Web {
+        val item = page(url)
+        machine.prepare(item)
+        painted(machine.renderState.webViewB!!, item.url)
+        machine.play(item)
+        scope.testScheduler.advanceTimeBy(151)
+        scope.testScheduler.runCurrent()
+        return item
+    }
+
+    @Test
+    fun `an error on the page on screen isn't blamed on the page being preloaded`() {
+        val preloadErrors = mutableListOf<String>()
+        machine.onPreloadError = { assetId, _ -> preloadErrors += assetId }
+        val current = show("https://example.com/a")
+        val next = page("https://example.com/b")
+        machine.prepare(next)
+        val hidden = machine.renderState.webViewA!!
+
+        httpError(machine.renderState.webViewB!!, current.url)
+
+        assertEquals(listOf("HTTP Error on Slot B: 502"), errors)
+        assertTrue(preloadErrors.isEmpty())
+        painted(hidden, next.url)
+        assertTrue("the preloaded page is still good", machine.pageCommitted)
+    }
+
+    @Test
+    fun `a failed preload is reported once, and a later error on the page on screen as its own`() {
+        val preloadErrors = mutableListOf<String>()
+        machine.onPreloadError = { assetId, _ -> preloadErrors += assetId }
+        val current = show("https://example.com/a")
+        val next = page("https://example.com/b")
+        machine.prepare(next)
+
+        httpError(machine.renderState.webViewA!!, next.url)
+        assertEquals(listOf(next.assetId), preloadErrors)
+        assertTrue(errors.isEmpty())
+
+        httpError(machine.renderState.webViewB!!, current.url)
+        assertEquals(listOf(next.assetId), preloadErrors)
+        assertEquals(listOf("HTTP Error on Slot B: 502"), errors)
+    }
+
+    @Test
+    fun `an error from a slot that was already cleared is ignored`() {
+        val preloadErrors = mutableListOf<String>()
+        machine.onPreloadError = { assetId, _ -> preloadErrors += assetId }
+        show("https://example.com/a")
+
+        httpError(machine.renderState.webViewA!!, "https://example.com/old")
+
+        assertTrue(errors.isEmpty())
+        assertTrue(preloadErrors.isEmpty())
+    }
+
     // Certificate errors
 
     private fun sslHandler(): android.webkit.SslErrorHandler =

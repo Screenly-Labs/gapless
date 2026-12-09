@@ -394,8 +394,12 @@ internal class WebStateMachine(
                     }
                     Log.w(TAG, "Refresh timed out. Keeping current page visible.")
                     inactiveWebView?.loadBlank()
+                } catch (e: CancellationException) {
+                    // prepare() or play() took the hidden slot for the next page. Blanking it here
+                    // would wipe that page and its scripts.
+                    throw e
                 } catch (_: Exception) {
-                    Log.w(TAG, "Refresh failed or timed out. Keeping current page visible.")
+                    Log.w(TAG, "Refresh failed. Keeping current page visible.")
                     inactiveWebView?.loadBlank()
                 } finally {
                     isRefreshing = false
@@ -638,14 +642,35 @@ internal class WebStateMachine(
         loadBlank()
     }
 
+    /**
+     * The main frame of the page in [view] failed to load. Which asset that is depends on the slot:
+     * the one on screen, or the hidden one that is being preloaded, refreshed or waited on by play().
+     */
     private fun reportMainFrameError(view: WebView, message: String) {
-        commitDeferred?.completeExceptionally(Exception(message))
-        val pending = pendingItem
-        when {
-            pending != null -> onPreloadError?.invoke(pending.assetId, message)
-            // A failed refresh leaves the current page on screen; nothing for the host to act on.
-            isRefreshing && view === inactiveWebView -> Unit
-            else -> onError?.invoke(message)
+        val slot = slotOf(view)
+        // A blank slot has no page to fail: this is a late error from one already cleared.
+        if (slot < 0 || slotItems[slot] == null) return
+        if (slot == renderState.activeSlot) {
+            // The page on screen reloaded or navigated itself and that failed.
+            refreshJob?.cancel()
+            // While play() waits to swap, the host's current asset is already the next page, and
+            // that one is about to replace this.
+            if (!awaitingSwap) onError?.invoke(message)
+        } else {
+            commitDeferred?.completeExceptionally(Exception(message))
+            val pending = pendingItem
+            when {
+                pending != null -> {
+                    pendingItem = null
+                    onPreloadError?.invoke(pending.assetId, message)
+                }
+                // A failed refresh leaves the current page on screen; nothing for the host to act on.
+                isRefreshing -> Unit
+                // play() of a page that wasn't staged is waiting for it.
+                awaitingSwap -> onError?.invoke(message)
+                // A page already swapped out and about to be blanked.
+                else -> Unit
+            }
         }
         view.loadBlank()
     }
