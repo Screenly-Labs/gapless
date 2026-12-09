@@ -18,7 +18,9 @@ import android.webkit.WebView
  * console messages or permission prompts, or a JavaScript interface of the app's own. A
  * [android.webkit.WebViewClient] set here works too: the library keeps its own client on the
  * WebView and passes every callback on to the app's, except `onRenderProcessGone`, since the
- * library replaces a crashed WebView itself. The library also needs JavaScript and the `gapless`
+ * library replaces a crashed WebView itself. A WebChromeClient is kept behind the library's in the
+ * same way; the library's answers a page's JavaScript dialogs without showing them unless the app's
+ * client takes them. The library also needs JavaScript and the `gapless`
  * JavaScript interface, so it turns those back on if the function removes them, with a warning in
  * the log. If the function throws, the error is logged and the WebView is used anyway.
  *

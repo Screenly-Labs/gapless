@@ -174,6 +174,12 @@ every callback on to yours, including the paint, error and navigation callbacks 
 JavaScript and the `gapless` JavaScript interface, so it turns those back on if the function removes them and
 logs a warning.
 
+A `WebChromeClient` of your own is kept behind the library's in the same way. The library's client answers a
+page's `alert()`, `confirm()`, `prompt()` and "leave this page?" dialogs without showing them, because a dialog
+nobody dismisses covers the player and stops every page: `alert()` returns, `confirm()` returns false and
+`prompt()` returns null. To answer one differently, return true from `onJsAlert`, `onJsConfirm`, `onJsPrompt`
+or `onJsBeforeUnload` in your client.
+
 The player is rebuilt whenever a config changes, and a function is only equal to itself, so create the config
 once rather than on every recomposition:
 
