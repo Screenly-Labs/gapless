@@ -2,12 +2,14 @@ package io.screenly.labs.gapless.internal.web
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.http.SslError
 import android.os.Build
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -561,6 +563,21 @@ internal class WebStateMachine(
                 }
             }
 
+            override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError?) {
+                // An app's client that handles certificate errors decides for itself, and may go on.
+                if (handlesSslErrors(target)) return super.onReceivedSslError(view, handler, error)
+                // The default cancels the request and nothing else is reported for it, so the page
+                // would stay blank with no error for the host.
+                handler.cancel()
+                val slot = slotOf(view)
+                val url = error?.url
+                if (slot >= 0 && url != null && (sameAddress(url, loadedUrls[slot]) || sameAddress(url, view.url))) {
+                    val message = "SSL Error on ${view.slotName()}: ${sslErrorName(error.primaryError)}"
+                    Log.e(TAG, message)
+                    reportMainFrameError(view, message)
+                }
+            }
+
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 onRendererGone(view)
                 return true
@@ -641,6 +658,29 @@ internal class WebStateMachine(
         }
         this.loadData(BLANK_PAGE, "text/html", "UTF-8")
     }
+}
+
+/** Whether [client] has its own `onReceivedSslError`, and so its own answer to a bad certificate. */
+internal fun handlesSslErrors(client: WebViewClient): Boolean = runCatching {
+    client.javaClass.getMethod(
+        "onReceivedSslError", WebView::class.java, SslErrorHandler::class.java, SslError::class.java,
+    ).declaringClass != WebViewClient::class.java
+}.getOrDefault(false)
+
+/** Whether two URLs name the same page, leaving out a fragment and a trailing slash. */
+internal fun sameAddress(a: String?, b: String?): Boolean {
+    if (a == null || b == null) return false
+    fun bare(url: String) = url.substringBefore('#').trimEnd('/')
+    return bare(a) == bare(b)
+}
+
+internal fun sslErrorName(primaryError: Int): String = when (primaryError) {
+    SslError.SSL_NOTYETVALID -> "certificate is not valid yet"
+    SslError.SSL_EXPIRED -> "certificate has expired"
+    SslError.SSL_IDMISMATCH -> "certificate is for another host"
+    SslError.SSL_UNTRUSTED -> "certificate authority is not trusted"
+    SslError.SSL_DATE_INVALID -> "certificate date is invalid"
+    else -> "certificate is invalid"
 }
 
 /**

@@ -170,7 +170,9 @@ as the library set it up.
 A `WebViewClient` of your own works too, for example to serve pages offline from `shouldInterceptRequest` or to
 answer basic auth in `onReceivedHttpAuthRequest`. The library keeps its own client on the WebView and passes
 every callback on to yours, including the paint, error and navigation callbacks it also watches.
-`onRenderProcessGone` is the one it keeps: the library replaces the crashed WebView itself. It also needs
+`onRenderProcessGone` is the one it keeps: the library replaces the crashed WebView itself. A page whose
+certificate is bad is cancelled and reported as a `PreloadError` or `PlaybackError`, unless your client
+overrides `onReceivedSslError`, in which case the answer is yours. It also needs
 JavaScript and the `gapless` JavaScript interface, so it turns those back on if the function removes them and
 logs a warning.
 

@@ -284,6 +284,67 @@ class WebStateMachineTest {
         m.release()
     }
 
+    // Certificate errors
+
+    private fun sslHandler(): android.webkit.SslErrorHandler =
+        android.webkit.SslErrorHandler::class.java.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+
+    private fun sslError(url: String, error: Int = android.net.http.SslError.SSL_EXPIRED) = android.net.http.SslError(
+        error, @Suppress("DEPRECATION") android.net.http.SslCertificate("a", "b", java.util.Date(), java.util.Date()), url,
+    )
+
+    @Test
+    fun `a page with a bad certificate is reported and its load cancelled`() {
+        val preloadErrors = mutableListOf<String>()
+        machine.onPreloadError = { assetId, message -> preloadErrors += "$assetId: $message" }
+        val item = page("https://example.com/a")
+        machine.prepare(item)
+        val view = machine.renderState.webViewB!!
+        val handler = sslHandler()
+
+        shadowOf(view).webViewClient.onReceivedSslError(view, handler, sslError("https://example.com/a"))
+
+        assertTrue(shadowOf(handler).wasCancelCalled())
+        assertEquals(listOf("https://example.com/a: SSL Error on Slot B: certificate has expired"), preloadErrors)
+        assertFalse(machine.pageCommitted)
+    }
+
+    @Test
+    fun `a bad certificate on something the page loads is cancelled without failing the page`() {
+        val preloadErrors = mutableListOf<String>()
+        machine.onPreloadError = { assetId, message -> preloadErrors += "$assetId: $message" }
+        machine.prepare(page("https://example.com/a"))
+        val view = machine.renderState.webViewB!!
+        val handler = sslHandler()
+
+        shadowOf(view).webViewClient.onReceivedSslError(view, handler, sslError("https://cdn.example.net/logo.png"))
+
+        assertTrue(shadowOf(handler).wasCancelCalled())
+        assertTrue(preloadErrors.isEmpty())
+    }
+
+    @Test
+    fun `an app's client that handles certificate errors decides for itself`() {
+        val preloadErrors = mutableListOf<String>()
+        val m = machineWith { view ->
+            view.webViewClient = object : WebViewClient() {
+                override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError?) {
+                    handler.proceed()
+                }
+            }
+        }
+        m.onPreloadError = { assetId, message -> preloadErrors += "$assetId: $message" }
+        m.prepare(page("https://example.com/a"))
+        val view = m.renderState.webViewB!!
+        val handler = sslHandler()
+
+        shadowOf(view).webViewClient.onReceivedSslError(view, handler, sslError("https://example.com/a"))
+
+        assertTrue(shadowOf(handler).wasProceedCalled())
+        assertTrue(preloadErrors.isEmpty())
+        m.release()
+    }
+
     // JavaScript dialogs
 
     private val confirmed = mutableListOf<android.webkit.JsResult>()
