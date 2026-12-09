@@ -284,6 +284,36 @@ class WebStateMachineTest {
         m.release()
     }
 
+    // Refreshing the page on screen
+
+    /** Prepares, paints and plays a page that reloads every [intervalMs]; it ends up in slot B. */
+    private fun playRefreshing(intervalMs: Long): PlaybackItem.Web {
+        val item = PlaybackItem.Web("https://example.com/board", refreshIntervalMs = intervalMs).also { it.assetId = "board" }
+        machine.prepare(item)
+        painted(machine.renderState.webViewB!!, item.url)
+        machine.play(item)
+        scope.testScheduler.advanceTimeBy(151) // the old slot is blanked, then the refresh loop starts
+        scope.testScheduler.runCurrent()
+        return item
+    }
+
+    @Test
+    fun `a refresh that is under way doesn't wipe the next page staged over it`() {
+        playRefreshing(intervalMs = 1_000)
+        scope.testScheduler.advanceTimeBy(1_001) // the refresh starts loading into slot A
+        scope.testScheduler.runCurrent()
+        val next = PlaybackItem.Web("https://example.com/next", waitForReady = true).also { it.assetId = "next" }
+
+        machine.prepare(next)
+        scope.testScheduler.runCurrent() // the cancelled refresh unwinds
+        val view = machine.renderState.webViewA!!
+        painted(view, next.url)
+
+        assertFalse("the staged page still waits for its ready call", machine.pageCommitted)
+        callReady(view)
+        assertTrue(machine.pageCommitted)
+    }
+
     // Certificate errors
 
     private fun sslHandler(): android.webkit.SslErrorHandler =

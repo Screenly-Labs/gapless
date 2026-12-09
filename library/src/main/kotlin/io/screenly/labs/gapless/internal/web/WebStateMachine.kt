@@ -394,8 +394,12 @@ internal class WebStateMachine(
                     }
                     Log.w(TAG, "Refresh timed out. Keeping current page visible.")
                     inactiveWebView?.loadBlank()
+                } catch (e: CancellationException) {
+                    // prepare() or play() took the hidden slot for the next page. Blanking it here
+                    // would wipe that page and its scripts.
+                    throw e
                 } catch (_: Exception) {
-                    Log.w(TAG, "Refresh failed or timed out. Keeping current page visible.")
+                    Log.w(TAG, "Refresh failed. Keeping current page visible.")
                     inactiveWebView?.loadBlank()
                 } finally {
                     isRefreshing = false
