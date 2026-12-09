@@ -629,6 +629,28 @@ never calls `gapless.ready()` is shown anyway once `play()` stops waiting, the s
 that never paints. Any page in the WebView can call `gapless.ready()`, but all it decides is when
 the page is shown.
 
+### Knowing when the page is on screen
+
+A page is loaded and running while the asset before it still plays, and the web platform doesn't tell
+it so: `document.visibilityState` is `visible` the whole time. Two things cover that.
+
+The hidden page is silent. Its audio is muted until it is shown, so a page with an unmuted video
+doesn't play over the asset before it. This needs a WebView that supports muting; on an older one the
+page is not muted.
+
+The page is told when it is shown. `gapless.isShown()` returns true from then on, and a `gaplessshown`
+event fires on `window`. Use them to start a video or an animation from its beginning:
+
+```js
+function start() { document.querySelector('video').play(); }
+if (gapless.isShown()) start();
+else window.addEventListener('gaplessshown', start, { once: true });
+```
+
+Check `gapless.isShown()` first, as above: a page that is cut to before it has finished loading is
+shown before its script has added the listener. A page that is refreshed gets the event when its new
+copy is shown.
+
 ### HTML and JavaScript apps
 
 To play an app shipped as files, such as an archive from a CMS with an `index.html`, its scripts
