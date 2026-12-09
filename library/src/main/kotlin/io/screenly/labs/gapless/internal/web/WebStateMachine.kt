@@ -112,8 +112,11 @@ internal class WebStateMachine(
     private var refreshJob: Job? = null
     private var commitDeferred: CompletableDeferred<Unit>? = null
 
-    /** True while the refresh loop is reloading the current page into the hidden slot. */
+    /** True while the refresh loop is loading a new copy of the current page into the hidden slot. */
     private var isRefreshing = false
+
+    /** The page on screen, for restarting its refresh loop. */
+    private var shownItem: PlaybackItem.Web? = null
 
     /** True while play() waits for the hidden slot to paint before swapping to it. */
     private var awaitingSwap = false
@@ -231,7 +234,9 @@ internal class WebStateMachine(
     private fun maybeCommit(slot: Int) {
         if (slot != inactiveSlot || !painted[slot]) return
         if (slotItems[slot]?.waitForReady == true && !pageReady[slot]) return
-        pageCommitted = true
+        // A refresh borrows the hidden slot for a new copy of the page on screen. That painting
+        // doesn't make the staged page ready.
+        if (!isRefreshing) pageCommitted = true
         commitDeferred?.complete(Unit)
     }
 
@@ -257,7 +262,9 @@ internal class WebStateMachine(
 
     fun prepare(item: PlaybackItem.Web) {
         transitionJob?.cancel()
-        refreshJob?.cancel()
+        // The page on screen goes on refreshing while the next one is staged. A refresh that is
+        // loading right now gives the hidden slot up and waits for its next turn.
+        if (isRefreshing) restartRefreshLoop()
 
         ensureViews()?.let { message ->
             pendingItem = null
@@ -278,6 +285,7 @@ internal class WebStateMachine(
     fun play(item: PlaybackItem.Web) {
         transitionJob?.cancel()
         refreshJob?.cancel()
+        isRefreshing = false
 
         ensureViews()?.let { message ->
             pendingItem = null
@@ -286,11 +294,14 @@ internal class WebStateMachine(
         }
 
         val target = inactiveSlot
-        val alreadyCommitted = pendingItem?.playbackId == item.playbackId && pageCommitted
+        // Staged, and still in the hidden slot: a refresh of the page on screen may have borrowed it.
+        val staged = pendingItem?.playbackId == item.playbackId && slotItems[target]?.playbackId == item.playbackId
+        val alreadyCommitted = staged && pageCommitted
 
-        if (pendingItem?.playbackId != item.playbackId) {
+        if (!staged) {
             Log.w(TAG, "play(): Item was NOT pending! Forcing immediate load.")
             commitDeferred = CompletableDeferred()
+            pageCommitted = false
             inactiveWebView?.loadPage(item)
         }
 
@@ -301,15 +312,11 @@ internal class WebStateMachine(
             // coroutine here would let a following prepare() of a non-web asset clear the web
             // slots before the swap applies, leaving a blank slot on screen.
             logDebug("play(): Already committed, swapping immediately to slot $target.")
-            renderState = renderState.copy(activeSlot = target)
-            onShown?.invoke(item.playbackId)
+            show(item, target)
             transitionJob = scope.launch {
                 delay(150)
                 if (renderState.activeSlot == target) {
                     inactiveWebView?.loadBlank()
-                }
-                if (item.refreshIntervalMs > 0L) {
-                    startSeamlessRefreshLoop(item)
                 }
             }
             return
@@ -343,66 +350,97 @@ internal class WebStateMachine(
             }
             if (!swap) return@launch
 
-            renderState = renderState.copy(activeSlot = target)
-            onShown?.invoke(item.playbackId)
+            show(item, target)
 
             delay(150)
             if (renderState.activeSlot == target) {
                 inactiveWebView?.loadBlank()
             }
+        }
+    }
 
-            if (item.refreshIntervalMs > 0L) {
-                startSeamlessRefreshLoop(item)
+    /** Puts [item], loaded in [slot], on screen and starts refreshing it if it asks for that. */
+    private fun show(item: PlaybackItem.Web, slot: Int) {
+        renderState = renderState.copy(activeSlot = slot)
+        shownItem = item
+        onShown?.invoke(item.playbackId)
+        // Its own job, not part of the transition: staging the next page cancels that one.
+        if (item.refreshIntervalMs > 0L) startSeamlessRefreshLoop(item)
+    }
+
+    private fun restartRefreshLoop() {
+        refreshJob?.cancel()
+        isRefreshing = false
+        shownItem?.takeIf { it.refreshIntervalMs > 0L }?.let { startSeamlessRefreshLoop(it) }
+    }
+
+    /**
+     * Gives the hidden slot back after a refresh used it: to the staged page, which is loaded
+     * again, or to the blank page when nothing is staged.
+     */
+    private fun restoreHiddenSlot() {
+        val view = inactiveWebView ?: return
+        val staged = pendingItem
+        when {
+            staged == null -> view.loadBlank()
+            slotItems[inactiveSlot] === staged -> Unit // staged again while the refresh finished
+            else -> {
+                commitDeferred = CompletableDeferred()
+                pageCommitted = false
+                view.loadPage(staged)
             }
         }
     }
 
+    /**
+     * Reloads [item] every [PlaybackItem.Web.refreshIntervalMs] while it is on screen: a new copy
+     * loads in the hidden slot and is swapped in once it has painted. There is one hidden slot, so
+     * while the next page is staged in it the refresh borrows the slot and the staged page is
+     * loaded again afterwards. A play() that arrives in between loads the page itself.
+     */
     private fun startSeamlessRefreshLoop(item: PlaybackItem.Web) {
         logDebug("Refresh loop started. Interval: ${item.refreshIntervalMs}ms")
 
+        refreshJob?.cancel()
         refreshJob = scope.launch {
             while (true) {
                 delay(item.refreshIntervalMs)
-
-                if (pendingItem != null) break
 
                 val target = inactiveSlot
                 val targetView = inactiveWebView ?: continue
 
                 logDebug("Refresh triggered: Preloading ${item.url} into ${targetView.slotName()}")
                 commitDeferred = CompletableDeferred()
+                pageCommitted = false
                 isRefreshing = true
                 targetView.loadPage(item)
 
                 try {
                     withTimeout(PAINT_TIMEOUT_MS) { commitDeferred?.await() }
-
-                    if (pendingItem != null) break
+                    isRefreshing = false
 
                     logDebug("Refresh ready! Swapping instantly to slot $target.")
                     renderState = renderState.copy(activeSlot = target)
 
                     delay(150)
-                    if (renderState.activeSlot == target) {
-                        inactiveWebView?.loadBlank()
-                    }
+                    if (renderState.activeSlot == target) restoreHiddenSlot()
                 } catch (_: TimeoutCancellationException) {
+                    isRefreshing = false
                     if (!onPaintTimeout(target)) {
                         // The page on screen ran in the same renderer, so it is gone too.
                         onError?.invoke(RENDERER_HUNG)
                         break
                     }
                     Log.w(TAG, "Refresh timed out. Keeping current page visible.")
-                    inactiveWebView?.loadBlank()
+                    restoreHiddenSlot()
                 } catch (e: CancellationException) {
-                    // prepare() or play() took the hidden slot for the next page. Blanking it here
+                    // prepare() or play() took the hidden slot for the next page. Touching it here
                     // would wipe that page and its scripts.
                     throw e
                 } catch (_: Exception) {
-                    Log.w(TAG, "Refresh failed. Keeping current page visible.")
-                    inactiveWebView?.loadBlank()
-                } finally {
                     isRefreshing = false
+                    Log.w(TAG, "Refresh failed. Keeping current page visible.")
+                    restoreHiddenSlot()
                 }
             }
         }
@@ -413,7 +451,9 @@ internal class WebStateMachine(
         transitionJob?.cancel()
         refreshJob?.cancel()
         commitDeferred?.cancel()
+        isRefreshing = false
         pendingItem = null
+        shownItem = null
         views.forEach { it?.loadBlank() }
         renderState = renderState.copy(activeSlot = 0)
     }
@@ -457,6 +497,8 @@ internal class WebStateMachine(
                 refreshJob?.cancel()
                 onError?.invoke(message)
             }
+            // A refresh had the slot, not the staged page; the refresh loop puts that one back.
+            isRefreshing -> Unit
             pending != null -> {
                 pendingItem = null
                 onPreloadError?.invoke(pending.assetId, message)
@@ -660,12 +702,13 @@ internal class WebStateMachine(
             commitDeferred?.completeExceptionally(Exception(message))
             val pending = pendingItem
             when {
+                // A failed refresh leaves the current page on screen; nothing for the host to act on.
+                // The slot held the refresh, not the staged page, which the refresh loop puts back.
+                isRefreshing -> Unit
                 pending != null -> {
                     pendingItem = null
                     onPreloadError?.invoke(pending.assetId, message)
                 }
-                // A failed refresh leaves the current page on screen; nothing for the host to act on.
-                isRefreshing -> Unit
                 // play() of a page that wasn't staged is waiting for it.
                 awaitingSwap -> onError?.invoke(message)
                 // A page already swapped out and about to be blanked.
