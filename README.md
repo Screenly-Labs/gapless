@@ -616,6 +616,14 @@ never calls `gapless.ready()` is shown anyway once `play()` stops waiting, the s
 that never paints. Any page in the WebView can call `gapless.ready()`, but all it decides is when
 the page is shown.
 
+### HTML and JavaScript apps
+
+To play an app shipped as files, such as an archive from a CMS with an `index.html`, its scripts
+and its data, serve it with androidx `WebViewAssetLoader` under an https domain of its own and play
+that address. [docs/web-apps.md](docs/web-apps.md) shows how, how to let such an app call APIs that
+don't allow CORS through a proxy in the host app, and why loading it from `file://` or turning CORS
+off isn't recommended.
+
 ---
 
 ## How It Works
