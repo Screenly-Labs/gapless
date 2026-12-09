@@ -507,6 +507,14 @@ internal class WebStateMachine(
         // page. The blank page an empty slot shows sets its own black.
         setBackgroundColor(android.graphics.Color.WHITE)
 
+        // Keys from a remote, a keyboard or CEC would otherwise go into a page: the D-pad moves
+        // through its links and Enter follows one. Worse, focus sits in whichever WebView took it
+        // first, often the hidden slot, so the page that navigates away is the one being preloaded.
+        // Touch still reaches the page on screen. An app with pages that need keys turns this back
+        // on in configureWebView.
+        isFocusable = false
+        isFocusableInTouchMode = false
+
         // Passes what it doesn't need, and what it only watches, on to the app's own client.
         val client = object : ForwardingWebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
