@@ -84,8 +84,28 @@ public class GaplessController(
     private val _currentState = MutableStateFlow<GaplessPlaybackState?>(null)
     public val currentState: StateFlow<GaplessPlaybackState?> = _currentState.asStateFlow()
 
-    /** Set by [GaplessPlayer]: whether the item with the given playback id can render. Main thread only. */
-    internal var isReadyProvider: ((UUID) -> Boolean)? = null
+    /**
+     * Set by [GaplessPlayer]: whether the item with the given playback id can render. Call it on
+     * the main thread only. Null while no player is composed.
+     */
+    @Volatile internal var isReadyProvider: ((UUID) -> Boolean)? = null
+
+    /**
+     * Sends [command] to the player. While no [GaplessPlayer] is composed nothing reads the
+     * channel, and a host that keeps to its schedule would fill it without end, for the next
+     * player to work through one stale load at a time. So what waits is cut down to what a new
+     * player needs: the last cut (with its own Prepare) or Stop, and what was staged after it.
+     */
+    private fun sendCommand(command: PlayerCommand) {
+        if (isReadyProvider != null) {
+            commandChannel.trySend(command)
+            return
+        }
+        val waiting = mutableListOf<PlayerCommand>()
+        while (true) waiting += commandChannel.tryReceive().getOrNull() ?: break
+        waiting += command
+        for (kept in latestCommands(waiting)) commandChannel.trySend(kept)
+    }
 
     private sealed interface Intent {
         data class Start(val asset: GaplessAsset) : Intent
@@ -280,7 +300,7 @@ public class GaplessController(
         currentAsset = asset
         currentItem = item
 
-        commandChannel.trySend(PlayerCommand.Prepare(item))
+        sendCommand(PlayerCommand.Prepare(item))
         _events.tryEmit(GaplessEvent.Preloading(asset))
 
         val gen = generation
@@ -299,7 +319,7 @@ public class GaplessController(
         preparedAsset = asset
         preparedItem = item
 
-        commandChannel.trySend(PlayerCommand.Prepare(item))
+        sendCommand(PlayerCommand.Prepare(item))
         _events.tryEmit(GaplessEvent.Preloading(asset))
     }
 
@@ -333,7 +353,7 @@ public class GaplessController(
         preparedAsset = asset
         preparedItem = item
         waitingForOwnLoad = true
-        commandChannel.trySend(PlayerCommand.Prepare(item))
+        sendCommand(PlayerCommand.Prepare(item))
         _events.tryEmit(GaplessEvent.Preloading(asset))
 
         val gen = generation
@@ -390,7 +410,7 @@ public class GaplessController(
         heldPrepare = null
         _currentState.value = null
         // Without this the player would go on showing the last asset, sound included.
-        commandChannel.trySend(PlayerCommand.Stop)
+        sendCommand(PlayerCommand.Stop)
     }
 
     private fun handlePlaybackError(message: String) {
@@ -416,7 +436,7 @@ public class GaplessController(
      * Always runs on the intent coroutine.
      */
     private fun commitPlay(asset: GaplessAsset, item: PlaybackItem) {
-        commandChannel.trySend(PlayerCommand.Play(item))
+        sendCommand(PlayerCommand.Play(item))
 
         currentAsset = asset
         currentItem = item
@@ -426,7 +446,9 @@ public class GaplessController(
         pendingShow = item
         showTimeoutJob?.cancel()
         showTimeoutJob = scope.launch {
-            delay(readyTimeoutMs)
+            // With no player composed nothing can be on screen, so the clock starts again until
+            // one is there to show the item.
+            do delay(readyTimeoutMs) while (isReadyProvider == null)
             if (isActive) intents.trySend(Intent.Shown(item.playbackId, null)) // no-op once closed
         }
     }
@@ -557,4 +579,24 @@ public class GaplessController(
         const val READY_POLL_MS = 50L
         const val EVENT_BUFFER = 64
     }
+}
+
+/**
+ * The commands in [commands] that still matter to a player starting from nothing: the last Play
+ * with the Prepare of the same item, or the last Stop if it came later, and the last Prepare after
+ * that.
+ */
+internal fun latestCommands(commands: List<PlayerCommand>): List<PlayerCommand> {
+    val cut = commands.indexOfLast { it is PlayerCommand.Play || it is PlayerCommand.Stop }
+    val kept = mutableListOf<PlayerCommand>()
+    if (cut >= 0) {
+        val command = commands[cut]
+        if (command is PlayerCommand.Play) {
+            commands.take(cut).lastOrNull { it is PlayerCommand.Prepare && it.item.playbackId == command.item.playbackId }
+                ?.let { kept += it }
+        }
+        kept += command
+    }
+    commands.drop(cut + 1).lastOrNull { it is PlayerCommand.Prepare }?.let { kept += it }
+    return kept
 }
