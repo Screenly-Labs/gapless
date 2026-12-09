@@ -116,6 +116,26 @@ class GaplessControllerTest {
     }
 
     @Test
+    fun `stop tells the player to stop, and a start afterwards plays again`() = runTest {
+        val h = Harness(this)
+        h.controller.start(video("a"))
+        advanceTimeBy(preloadMs + 1)
+        runCurrent()
+        assertEquals(1, h.plays.size)
+
+        h.controller.stop()
+        runCurrent()
+        assertEquals(PlayerCommand.Stop, h.commands.last())
+        assertNull(h.current)
+
+        h.controller.start(video("b"))
+        advanceTimeBy(preloadMs + 1)
+        runCurrent()
+        assertEquals("b", h.current?.id)
+        assertTrue(h.commands.last() is PlayerCommand.Play)
+    }
+
+    @Test
     fun `stop before the preload window ends shows nothing`() = runTest {
         val h = Harness(this)
         runCurrent()

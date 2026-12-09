@@ -123,7 +123,7 @@ lifecycleScope.launch {
 | `prepareNext(asset)` | Start buffering the next asset. Call this early — as soon as `Started` fires — so it is ready when `play` is called. |
 | `play(asset)` | Transition to the asset. If already preloading, transitions immediately. If not, prepares it first and plays as soon as the renderer is ready. |
 | `play(asset, startAtMs)` | Experimental. Like `play`, and keeps a video on a timeline while it plays; see [Synced playback](#synced-playback-experimental). |
-| `stop()` | Halt playback and forget the current and staged assets. `start` resumes. |
+| `stop()` | Halt playback: the player goes black and silent, and the current and staged assets are forgotten. `start` resumes. |
 | `close()` | Stop and shut the controller down for good. |
 | `events: SharedFlow<GaplessEvent>` | Stream of playback events (collect in a coroutine). |
 | `currentState: StateFlow<GaplessPlaybackState?>` | Currently-playing asset, playback ID, and start timestamp. |

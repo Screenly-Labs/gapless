@@ -20,6 +20,9 @@ import java.util.UUID
 internal sealed interface PlayerCommand {
     data class Prepare(val item: PlaybackItem) : PlayerCommand
     data class Play(val item: PlaybackItem) : PlayerCommand
+
+    /** Take everything off the screen and drop what is staged. */
+    data object Stop : PlayerCommand
 }
 
 internal enum class ActiveContent { NONE, VIDEO, IMAGE, WEB }
@@ -108,6 +111,7 @@ internal class PlayerOrchestrator(
             when (command) {
                 is PlayerCommand.Prepare -> prepare(command.item)
                 is PlayerCommand.Play    -> play(command.item)
+                PlayerCommand.Stop       -> stop()
             }
         } catch (e: CancellationException) {
             throw e
@@ -127,6 +131,8 @@ internal class PlayerOrchestrator(
                 onPreloadError?.invoke(command.item.assetId, message)
             }
             is PlayerCommand.Play -> onError?.invoke(message)
+            // The controller has already forgotten its assets; there is none to report against.
+            PlayerCommand.Stop -> Unit
         }
     }
 
@@ -190,6 +196,16 @@ internal class PlayerOrchestrator(
         }
 
         if (previous != activeContent) cleanup(previous)
+    }
+
+    /** Ends whatever is playing or staged: the video and its sound, a page and its refresh, an image. */
+    private fun stop() {
+        preparedPlaybackId = null
+        lastPreparedContent = ActiveContent.NONE
+        activeContent = ActiveContent.NONE
+        video.clear()
+        image.clear()
+        web.clear()
     }
 
     private fun cleanup(content: ActiveContent) {
