@@ -71,6 +71,8 @@ internal class WebStateMachine(
             view.evaluateJavascript("1") { answered.complete(Unit) }
             return withTimeoutOrNull(SCRIPT_TIMEOUT_MS) { answered.await() } != null
         }
+        /** Tells the page it is on screen now; see [reveal]. */
+        internal const val SHOWN_EVENT_SCRIPT = "window.dispatchEvent(new Event('gaplessshown'));"
         private const val BLANK_PAGE =
             "<html><head><style>body { background-color: black; margin: 0; padding: 0; }</style></head><body></body></html>"
     }
@@ -95,6 +97,13 @@ internal class WebStateMachine(
     private val documentStartScripts: Boolean by lazy {
         runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }.getOrDefault(false)
     }
+
+    private val canMuteAudio: Boolean by lazy {
+        runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO) }.getOrDefault(false)
+    }
+
+    /** The WebView whose page is on screen. Read by `gapless.isShown()` on a WebView thread. */
+    @Volatile private var shownView: WebView? = null
 
     private var debuggingConfigured = false
 
@@ -155,7 +164,10 @@ internal class WebStateMachine(
             }
             debuggingConfigured = true
             for (slot in views.indices) {
-                if (views[slot] == null) views[slot] = createWebView(slot)
+                if (views[slot] == null) {
+                    views[slot] = createWebView(slot)
+                    setMuted(slot, true)
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG, "WebView is unavailable", e)
@@ -249,8 +261,31 @@ internal class WebStateMachine(
         maybeCommit(slot)
     }
 
+    /**
+     * Puts [slot] on screen. A page is loaded and running in the hidden slot before it is shown,
+     * and nothing in the web platform tells it so: `document.visibilityState` is "visible"
+     * throughout. So the hidden slot is kept silent, and the page is told when its turn comes:
+     * `gapless.isShown()` turns true and a `gaplessshown` event fires on its window.
+     */
+    private fun reveal(slot: Int) {
+        renderState = renderState.copy(activeSlot = slot)
+        shownView = views[slot]
+        for (s in views.indices) setMuted(s, s != slot)
+        views[slot]?.evaluateJavascript(SHOWN_EVENT_SCRIPT, null)
+    }
+
+    private fun setMuted(slot: Int, muted: Boolean) {
+        val view = views[slot] ?: return
+        if (!canMuteAudio) return
+        runCatching { WebViewCompat.setAudioMuted(view, muted) }
+            .onFailure { Log.w(TAG, "Can't mute ${view.slotName()}: ${it.message}") }
+    }
+
     /** The `gapless` object pages see. Its calls arrive on a WebView thread. */
     private inner class PageBridge(private val view: WebView) {
+        @JavascriptInterface
+        fun isShown(): Boolean = shownView === view
+
         @JavascriptInterface
         fun ready() {
             // Not view.post(): that waits until the view is attached to a window.
@@ -361,7 +396,7 @@ internal class WebStateMachine(
 
     /** Puts [item], loaded in [slot], on screen and starts refreshing it if it asks for that. */
     private fun show(item: PlaybackItem.Web, slot: Int) {
-        renderState = renderState.copy(activeSlot = slot)
+        reveal(slot)
         shownItem = item
         onShown?.invoke(item.playbackId)
         // Its own job, not part of the transition: staging the next page cancels that one.
@@ -420,7 +455,7 @@ internal class WebStateMachine(
                     isRefreshing = false
 
                     logDebug("Refresh ready! Swapping instantly to slot $target.")
-                    renderState = renderState.copy(activeSlot = target)
+                    reveal(target)
 
                     delay(150)
                     if (renderState.activeSlot == target) restoreHiddenSlot()
@@ -455,6 +490,8 @@ internal class WebStateMachine(
         pendingItem = null
         shownItem = null
         views.forEach { it?.loadBlank() }
+        shownView = null
+        for (s in views.indices) setMuted(s, true)
         renderState = renderState.copy(activeSlot = 0)
     }
 
@@ -521,8 +558,10 @@ internal class WebStateMachine(
         slotItems[slot] = null
         painted[slot] = false
         pageReady[slot] = false
+        if (shownView === view) shownView = null
         try {
             views[slot] = createWebView(slot)
+            setMuted(slot, true)
         } catch (e: Exception) {
             Log.e(TAG, "Could not replace WebView on slot $slot", e)
         }

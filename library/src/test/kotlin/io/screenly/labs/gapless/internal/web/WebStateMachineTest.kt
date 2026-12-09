@@ -402,6 +402,39 @@ class WebStateMachineTest {
         assertTrue(machine.pageCommitted)
     }
 
+    // Telling a page it is on screen
+
+    private fun isShown(view: WebView): Boolean {
+        val bridge = shadowOf(view).getJavascriptInterface("gapless")
+        return bridge.javaClass.getMethod("isShown").apply { isAccessible = true }.invoke(bridge) as Boolean
+    }
+
+    @Test
+    fun `a page is told when it is put on screen, not while it preloads`() {
+        val item = page("https://example.com/a")
+        machine.prepare(item)
+        val view = machine.renderState.webViewB!!
+        painted(view, item.url)
+
+        assertFalse(isShown(view))
+        assertNull(shadowOf(view).lastEvaluatedJavascript)
+
+        machine.play(item)
+
+        assertTrue(isShown(view))
+        assertFalse(isShown(machine.renderState.webViewA!!))
+        assertEquals(WebStateMachine.SHOWN_EVENT_SCRIPT, shadowOf(view).lastEvaluatedJavascript)
+    }
+
+    @Test
+    fun `no page is on screen once the slots are cleared`() {
+        show("https://example.com/a")
+        machine.clear()
+
+        assertFalse(isShown(machine.renderState.webViewA!!))
+        assertFalse(isShown(machine.renderState.webViewB!!))
+    }
+
     // Which page an error belongs to
 
     private fun httpError(view: WebView, url: String, status: Int = 502) {
