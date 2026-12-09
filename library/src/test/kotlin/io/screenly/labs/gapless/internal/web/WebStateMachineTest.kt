@@ -270,6 +270,20 @@ class WebStateMachineTest {
         m.release()
     }
 
+    @Test
+    fun `pages don't take key focus unless the app's function says so`() {
+        machine.prepare(page("https://example.com/a"))
+        for (view in listOf(machine.renderState.webViewA!!, machine.renderState.webViewB!!)) {
+            assertFalse(view.isFocusable)
+            assertFalse(view.isFocusableInTouchMode)
+        }
+
+        val m = machineWith { it.isFocusable = true }
+        m.prepare(page("https://example.com/a"))
+        assertTrue(m.renderState.webViewB!!.isFocusable)
+        m.release()
+    }
+
     // JavaScript dialogs
 
     private val confirmed = mutableListOf<android.webkit.JsResult>()

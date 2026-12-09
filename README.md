@@ -180,6 +180,11 @@ nobody dismisses covers the player and stops every page: `alert()` returns, `con
 `prompt()` returns null. To answer one differently, return true from `onJsAlert`, `onJsConfirm`, `onJsPrompt`
 or `onJsBeforeUnload` in your client.
 
+Pages don't get key events. The WebViews can't take focus, so a remote control, a keyboard or a CEC key press
+can't move through a page's links or follow one. Touch still works on the page on screen. If your pages need
+keys, set `view.isFocusable = true` in `configureWebView`; focus then goes to whichever WebView asks for it
+first, which can be the hidden one that is preloading the next page.
+
 The player is rebuilt whenever a config changes, and a function is only equal to itself, so create the config
 once rather than on every recomposition:
 
