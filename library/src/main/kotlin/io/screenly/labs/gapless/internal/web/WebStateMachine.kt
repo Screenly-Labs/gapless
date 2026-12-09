@@ -494,7 +494,7 @@ internal class WebStateMachine(
         return false
     }
 
-    private fun createWebView(slot: Int) = WebView(context).apply {
+    private fun createWebView(slot: Int) = PlayerWebView(context).apply {
         logDebug("createWebView(): Instantiating slot $slot")
         // What shows behind a page that sets no background, or one only in CSS an older WebView
         // drops: white, as in a browser. The asset's backgroundColor is for the bars around the
