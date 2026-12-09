@@ -130,6 +130,11 @@ internal class PlayerOrchestrator(
         }
     }
 
+    /** How far the player is turned, in degrees clockwise, for the pages it loads. */
+    fun updateRotation(degrees: Int) {
+        web.pageRotation = degrees
+    }
+
     /** The size content is shown at, after rotation. */
     fun updateContainerSize(width: Int, height: Int) {
         image.updateContainerSize(width, height)
