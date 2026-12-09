@@ -247,9 +247,12 @@ class WebStateMachineTest {
     ).also { m -> m.onError = { errors += it } }
 
     @Test
-    fun `the app's function sets up each WebView, and its own chrome client stays`() {
+    fun `the app's function sets up each WebView, and its own chrome client gets the callbacks`() {
         val configured = mutableListOf<WebView>()
-        val chrome = WebChromeClient()
+        val titles = mutableListOf<String?>()
+        val chrome = object : WebChromeClient() {
+            override fun onReceivedTitle(view: WebView, title: String?) { titles += title }
+        }
         val m = machineWith { view ->
             configured += view
             view.settings.allowFileAccess = true
@@ -261,8 +264,65 @@ class WebStateMachineTest {
         assertEquals(views, configured)
         for (view in views) {
             assertTrue(view.settings.allowFileAccess)
-            assertSame(chrome, view.webChromeClient)
+            view.webChromeClient!!.onReceivedTitle(view, "Menu")
         }
+        assertEquals(listOf<String?>("Menu", "Menu"), titles)
+        m.release()
+    }
+
+    // JavaScript dialogs
+
+    private val confirmed = mutableListOf<android.webkit.JsResult>()
+
+    /** A dialog result that records being confirmed. Its constructor is hidden, so it's built by reflection. */
+    private fun dialogResult(): android.webkit.JsPromptResult {
+        val receiver = Class.forName("android.webkit.JsResult\$ResultReceiver")
+        val proxy = java.lang.reflect.Proxy.newProxyInstance(receiver.classLoader, arrayOf(receiver)) { _, _, args ->
+            confirmed += args[0] as android.webkit.JsResult
+            null
+        }
+        return android.webkit.JsPromptResult::class.java.getDeclaredConstructor(receiver)
+            .apply { isAccessible = true }.newInstance(proxy)
+    }
+
+    private fun wasCancelled(result: android.webkit.JsResult) = shadowOf(result).wasCancelled()
+
+    @Test
+    fun `a page's dialogs are answered without being shown`() {
+        machine.prepare(page("https://example.com/a"))
+        val view = machine.renderState.webViewB!!
+        val chrome = view.webChromeClient!!
+        val (alert, confirm, prompt, unload) = List(4) { dialogResult() }
+
+        assertTrue(chrome.onJsAlert(view, "https://example.com/a", "hi", alert))
+        assertTrue(chrome.onJsConfirm(view, "https://example.com/a", "sure?", confirm))
+        assertTrue(chrome.onJsPrompt(view, "https://example.com/a", "name?", "x", prompt))
+        assertTrue(chrome.onJsBeforeUnload(view, "https://example.com/a", "leave?", unload))
+
+        assertEquals(listOf<android.webkit.JsResult>(alert, unload), confirmed)
+        assertTrue(wasCancelled(confirm))
+        assertTrue(wasCancelled(prompt))
+    }
+
+    @Test
+    fun `an app's chrome client that takes a dialog answers it itself`() {
+        val m = machineWith { view ->
+            view.webChromeClient = object : WebChromeClient() {
+                override fun onJsConfirm(view: WebView, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
+                    result.confirm()
+                    return true
+                }
+            }
+        }
+        m.prepare(page("https://example.com/a"))
+        val view = m.renderState.webViewB!!
+        val chrome = view.webChromeClient!!
+
+        val (confirm, alert) = List(2) { dialogResult() }
+        assertTrue(chrome.onJsConfirm(view, "https://example.com/a", "sure?", confirm))
+        assertTrue("one it leaves alone is still kept off the screen", chrome.onJsAlert(view, "https://example.com/a", "hi", alert))
+
+        assertEquals(listOf<android.webkit.JsResult>(confirm, alert), confirmed)
         m.release()
     }
 

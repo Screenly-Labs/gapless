@@ -8,7 +8,6 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
-import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -561,7 +560,9 @@ internal class WebStateMachine(
         }
         webViewClient = client
 
-        webChromeClient = WebChromeClient()
+        // Answers JavaScript dialogs without showing them; see [ForwardingWebChromeClient].
+        val chrome = ForwardingWebChromeClient()
+        webChromeClient = chrome
 
         // gapless.ready(), for pages shown only once they say so (waitForPageReady).
         val bridge = PageBridge(this)
@@ -590,11 +591,17 @@ internal class WebStateMachine(
             }
             // Paint detection, page scripts, the viewport, readiness and hang recovery all run
             // through these, so the app's function can't take them away. A client of the app's own
-            // goes behind the library's, which passes its callbacks on.
+            // goes behind the library's, which passes its callbacks on. The same goes for a
+            // WebChromeClient, so a page's dialogs stay off the screen.
             val appClient = webViewClient
             if (appClient !== client) {
                 client.target = appClient
                 webViewClient = client
+            }
+            val appChrome = webChromeClient
+            if (appChrome !== chrome) {
+                if (appChrome != null) chrome.target = appChrome
+                webChromeClient = chrome
             }
             if (!settings.javaScriptEnabled) {
                 Log.w(TAG, "configureWebView turned JavaScript off; the library needs it and turned it back on")
