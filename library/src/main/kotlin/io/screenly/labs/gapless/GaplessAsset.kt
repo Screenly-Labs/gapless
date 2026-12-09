@@ -101,7 +101,10 @@ public sealed interface GaplessAsset {
      * scaled to fit the player as [fit] says. Leave it and [viewportHeight] null to lay the page
      * out at the player's own size, as a browser would; [fit] then has no effect.
      * @property viewportHeight The height in CSS pixels the page is laid out at. See [viewportWidth].
-     * @property refreshIntervalMs Reload interval in milliseconds. Null means no auto-refresh.
+     * @property refreshIntervalMs Reload interval in milliseconds. Null means no auto-refresh. A new
+     * copy of the page loads out of sight and replaces the one on screen once it has painted. While
+     * the next asset is a web page staged with `prepareNext`, each refresh loads that page again
+     * afterwards, since the two share the one hidden WebView.
      * @property javaScript A script run in every document the page loads, before the page's own
      * scripts and before anything is drawn, so styles it injects apply from the first paint. Use
      * it to hide cookie banners or scrollbars, fit a page to the screen, or sign in. It runs again

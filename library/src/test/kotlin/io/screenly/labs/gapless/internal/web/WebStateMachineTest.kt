@@ -314,6 +314,94 @@ class WebStateMachineTest {
         assertTrue(machine.pageCommitted)
     }
 
+    /** A refreshing page on screen in slot B with [next] staged straight after it started, in slot A. */
+    private fun refreshingWithNextStaged(next: PlaybackItem.Web): PlaybackItem.Web {
+        val board = PlaybackItem.Web("https://example.com/board", refreshIntervalMs = 1_000).also { it.assetId = "board" }
+        machine.prepare(board)
+        // Loads are posted to the views, which run them only once attached.
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        activity.setContentView(android.widget.FrameLayout(activity).apply {
+            addView(machine.renderState.webViewA!!)
+            addView(machine.renderState.webViewB!!)
+        })
+        painted(machine.renderState.webViewB!!, board.url)
+        machine.play(board)
+        machine.prepare(next) // as a host does on Started
+        painted(machine.renderState.webViewA!!, next.url)
+        assertTrue(machine.pageCommitted)
+        return board
+    }
+
+    private fun advance(ms: Long) {
+        scope.testScheduler.advanceTimeBy(ms)
+        scope.testScheduler.runCurrent()
+        idleMain()
+    }
+
+    @Test
+    fun `a page goes on refreshing while the next web page is staged, which is loaded again afterwards`() {
+        val next = page("https://example.com/next")
+        val board = refreshingWithNextStaged(next)
+        val a = machine.renderState.webViewA!!
+        val b = machine.renderState.webViewB!!
+
+        advance(1_001) // the refresh borrows the hidden slot
+        assertEquals(board.url, shadowOf(a).lastLoadedUrl)
+        assertFalse("the staged page isn't in its slot", machine.pageCommitted)
+
+        painted(a, board.url)
+        assertFalse("the refreshed copy painting doesn't make the staged page ready", machine.pageCommitted)
+        scope.testScheduler.runCurrent()
+        assertEquals("the refreshed copy is on screen", 0, machine.renderState.activeSlot)
+
+        advance(151) // the staged page goes back into the slot now hidden
+        assertEquals(next.url, shadowOf(b).lastLoadedUrl)
+        painted(b, next.url)
+        assertTrue(machine.pageCommitted)
+
+        machine.play(next)
+        assertEquals(1, machine.renderState.activeSlot)
+        assertEquals(listOf(board.playbackId, next.playbackId), shown)
+    }
+
+    @Test
+    fun `a cut that arrives while a refresh has the hidden slot loads the page itself`() {
+        val next = page("https://example.com/next")
+        val board = refreshingWithNextStaged(next)
+        val a = machine.renderState.webViewA!!
+        advance(1_001)
+        assertEquals(board.url, shadowOf(a).lastLoadedUrl)
+
+        machine.play(next)
+        idleMain()
+        assertEquals(next.url, shadowOf(a).lastLoadedUrl)
+        assertEquals("the old page stays up until the new one paints", 1, machine.renderState.activeSlot)
+
+        painted(a, next.url)
+        scope.testScheduler.runCurrent()
+        assertEquals(0, machine.renderState.activeSlot)
+        assertEquals(listOf(board.playbackId, next.playbackId), shown)
+    }
+
+    @Test
+    fun `a refresh that fails puts the staged page back`() {
+        val preloadErrors = mutableListOf<String>()
+        machine.onPreloadError = { assetId, _ -> preloadErrors += assetId }
+        val next = page("https://example.com/next")
+        val board = refreshingWithNextStaged(next)
+        val a = machine.renderState.webViewA!!
+        advance(1_001)
+
+        httpError(a, board.url)
+        advance(0)
+
+        assertTrue("neither page is reported", errors.isEmpty() && preloadErrors.isEmpty())
+        assertEquals(1, machine.renderState.activeSlot)
+        assertEquals(next.url, shadowOf(a).lastLoadedUrl)
+        painted(a, next.url)
+        assertTrue(machine.pageCommitted)
+    }
+
     // Which page an error belongs to
 
     private fun httpError(view: WebView, url: String, status: Int = 502) {
