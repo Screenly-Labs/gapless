@@ -89,6 +89,86 @@ class GaplessControllerTest {
             settle()
         }
 
+    // With no player composed
+
+    /** A controller nothing is attached to: no readiness provider and nobody reading its commands. */
+    private fun TestScope.detached(): Pair<GaplessController, MutableList<GaplessEvent>> {
+        val controller = GaplessController(backgroundScope, preloadMs, readyTimeoutMs)
+        val events = mutableListOf<GaplessEvent>()
+        backgroundScope.launch { controller.events.collect { events += it } }
+        return controller to events
+    }
+
+    /** What a player composed now would be given. */
+    private fun TestScope.backlog(controller: GaplessController): List<PlayerCommand> {
+        val commands = mutableListOf<PlayerCommand>()
+        val job = backgroundScope.launch { controller.commands.collect { commands += it } }
+        runCurrent()
+        job.cancel()
+        return commands
+    }
+
+    @Test
+    fun `a start before the player is composed waits for it`() = runTest {
+        val (controller, events) = detached()
+        controller.start(video("a"))
+        settle()
+
+        val commands = backlog(controller)
+        assertEquals(listOf("Prepare a", "Play a"), commands.map(::describe))
+        assertTrue(events.none { it is GaplessEvent.Started }) // nothing is on screen yet
+    }
+
+    @Test
+    fun `a schedule that runs on with no player leaves only its latest commands`() = runTest {
+        val (controller, events) = detached()
+        controller.start(video("a"))
+        settle()
+        for (id in listOf("b", "c", "d", "e")) {
+            controller.prepareNext(video(id))
+            runCurrent()
+            controller.play(video(id))
+            settle()
+        }
+        controller.prepareNext(video("f"))
+        runCurrent()
+
+        assertEquals(listOf("Prepare e", "Play e", "Prepare f"), backlog(controller).map(::describe))
+        assertTrue(events.none { it is GaplessEvent.Started })
+    }
+
+    @Test
+    fun `a stop with no player clears what was waiting for one`() = runTest {
+        val (controller, _) = detached()
+        controller.start(video("a"))
+        settle()
+        controller.stop()
+        runCurrent()
+
+        assertEquals(listOf("Stop"), backlog(controller).map(::describe))
+    }
+
+    @Test
+    fun `an asset played before the player was composed starts once the player shows it`() = runTest {
+        val (controller, events) = detached()
+        controller.start(video("a"))
+        settle()
+        assertTrue(events.none { it is GaplessEvent.Started })
+
+        controller.isReadyProvider = { true }
+        val play = backlog(controller).filterIsInstance<PlayerCommand.Play>().single()
+        controller.onShown(play.item.playbackId, null)
+        runCurrent()
+
+        assertEquals("a", events.filterIsInstance<GaplessEvent.Started>().single().asset.id)
+    }
+
+    private fun describe(command: PlayerCommand): String = when (command) {
+        is PlayerCommand.Prepare -> "Prepare ${command.item.assetId}"
+        is PlayerCommand.Play -> "Play ${command.item.assetId}"
+        PlayerCommand.Stop -> "Stop"
+    }
+
     // start()
 
     @Test
