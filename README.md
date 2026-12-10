@@ -151,6 +151,7 @@ GaplessPlayer(
         targetBufferBytes                   = 64 * 1024 * 1024,
         hardCuts                            = true,
         maxVideoDecoders                    = 2,   // shared by the layers; null (default) is no limit
+        rejectOverDecoderLimit              = true, // don't play a video past that limit; off by default
         surfaceView                         = true, // off by default; see "Video beside a web page"
     ),
     webConfig    = GaplessWebConfig(           // optional; shown with non-default values
@@ -246,6 +247,7 @@ GaplessAsset.Web(
     javaScript        = "...",            // optional; runs before the page's own scripts
     javaScriptOrigins = null,             // optional; where javaScript may run
     waitForPageReady  = false,            // show the page when it calls gapless.ready()
+    muted             = false,            // keep the page silent while it is on screen
 )
 ```
 
@@ -270,6 +272,13 @@ val asset = when (GaplessAsset.kindOf(item.mimeType)) {
 A blank `id` or `uri`, malformed `requestHeaders`, a video `mimeType` that isn't a video type, an
 out-of-range `volume`, a non-positive `durationMs`, `refreshIntervalMs` or `animationLoops`, or an empty
 `javaScriptOrigins` makes `start`, `prepareNext` and `play` throw `IllegalArgumentException`.
+
+Sound is set per video with `volume`, and a video is muted unless you give it one. There's no separate
+mute flag: `volume = 0f` is mute. A muted video doesn't open an audio decoder or an audio output at all, so
+it also cuts faster, by about 0.2 to 0.7 s on the devices measured in
+[docs/surfaceview-cuts.md](docs/surfaceview-cuts.md). `volume` is read when the clip is loaded and can't be
+changed while it plays. A web page has no volume level, because Android gives a WebView none, only sound or
+no sound: it plays its own sound while it is on screen unless the asset sets `muted = true`.
 
 **`durationMs` (video only).** Without it, a clip plays its full natural length and ExoPlayer only begins
 buffering the next clip in the final `maxBufferMs` window, so a long clip can transition with a rebuffer.
@@ -364,6 +373,8 @@ lifecycleScope.launch {
             is GaplessEvent.PlaybackError -> log("Error on ${event.asset.id}: ${event.message}")
             is GaplessEvent.PreloadError  -> log("Could not load ${event.asset.id}: ${event.message}")
             is GaplessEvent.PreloadMissed -> log("Preload not ready for ${event.asset.id}: took ${event.elapsedMs}ms")
+            is GaplessEvent.DecoderLimitReached ->
+                log("No decoder within the limit of ${event.maxVideoDecoders} for ${event.asset.id}")
         }
     }
 }
@@ -380,6 +391,11 @@ stays up until the next `play()`, so a host can cut to the next asset at once in
 its own timer. That matters for streams of unknown length and clips shorter than their slot. A live
 stream that simply stops arriving doesn't complete; it stalls, is retried and ends in
 `PlaybackError`. Images and web pages have no end, so they never complete.
+
+`DecoderLimitReached` means more layers want to show video than `maxVideoDecoders` allows. With `rejected`
+false the clip was played anyway, one decoder over the limit. With `rejected` true, which needs
+`rejectOverDecoderLimit`, it was not played and a `PlaybackError` for it follows. See
+[Sharing video decoders](#sharing-video-decoders).
 
 ### Failure handling
 
@@ -512,6 +528,19 @@ seamlessly, and 4 is the same as no limit. Pick what the device runs reliably at
 `MediaCodecInfo.CodecCapabilities.getMaxSupportedInstances()` is a starting point, though many devices
 report more than they manage.
 
+The limit counts decoders for next clips. It doesn't by itself stop more layers showing video than it
+allows: with `maxVideoDecoders = 1` and two layers of video, both clips on screen get a decoder, one over
+the limit, and the device decides what happens. Each clip that goes over is reported with
+`GaplessEvent.DecoderLimitReached`.
+
+`rejectOverDecoderLimit = true` makes the limit firm. A video that would need a decoder past it is not
+played: the layer keeps showing what it had, and the clip gets `DecoderLimitReached` with `rejected` set,
+followed by `PlaybackError`, so a schedule moves on as it does after any failed clip. The layer that
+already has the decoder is unaffected and goes on cutting between its own clips. A clip that is only
+staged still gives its decoder up to a layer's first clip, so nothing is refused while a decoder is merely
+being held for a next clip. Use it when a device really can't run more decoders than the limit, where going
+over means a failed or frozen video instead of a slow one.
+
 The same limit helps a single layer on a device that opens two decoders but can't keep both running at the
 size you play. A Fire TV Stick 4K reports five 4K decoders, yet with one 4K clip playing and the next 4K
 clip staged, playback stalled for seconds at a time and the device ran short of memory. A 4K clip staged
@@ -541,20 +570,20 @@ next clip is prepared with no surface and takes it over at the cut.
 
 It is off by default because it trades some things away, and how much depends on the device:
 
-- At a cut from one video to the next, the outgoing clip's last frame holds a little longer than with
-  `TextureView` while the incoming decoder takes the surface: about 0.25 s against 0.15 s on the test TV,
-  and 0.15 to 0.35 s against 0.12 to 0.22 s on the stick.
-- Some chips blank their video plane when one decoder hands the surface to another. The test TV does, at
-  about half of its video cuts, which shows as a short black blink. The stick doesn't. A screen recording
-  doesn't show this, because it captures what Android composes and not the video plane, so check cuts by
-  eye on the device you ship on.
-- A hard cut shows black where `TextureView` holds the last frame, for about 0.3 to 0.4 s on both test
-  devices. That is every video cut once the device or `maxVideoDecoders` has no decoder to spare, for
-  example two Full HD video layers on a TV with two decoders.
+- At a cut from one video to the next, the incoming decoder takes the surface, and some decoders have to
+  start over after that. The test TV's does, and its cuts hold the outgoing clip's last frame about 0.25 s
+  longer than with `TextureView`. The stick's doesn't, and its cuts take the same time in both modes.
 - A layout change that gives the video a different size can show the new clip at the old size for about
   half a second, while the surface is resized.
 - It applies only while `rotation` is `Deg0`; a rotated player keeps using `TextureView`.
 - Video sits beneath everything else the player draws, so two layers of video must not overlap.
+
+A player is given the surface only once its decoder exists. On some TV chips a decoder that is created on
+the `SurfaceView` itself is wired to the chip's hardware video plane, and the chip blanks that plane when
+the decoder lets go of the surface at the next cut. On the test TV that was a black blink at every second
+video cut. A decoder that gets the surface after it is created draws like any other layer, and the cuts are
+clean. [docs/surfaceview-cuts.md](docs/surfaceview-cuts.md) has the measurements behind this and the ideas
+not yet tried for making these cuts faster.
 
 Turn it on for 4K video on a device that can't scale it through the GPU, or for a region that plays only
 videos next to a busy page, and when the device's cuts look right with it.
@@ -810,8 +839,8 @@ A page is loaded and running while the asset before it still plays, and the web 
 it so: `document.visibilityState` is `visible` the whole time. Two things cover that.
 
 The hidden page is silent. Its audio is muted until it is shown, so a page with an unmuted video
-doesn't play over the asset before it. This needs a WebView that supports muting; on an older one the
-page is not muted.
+doesn't play over the asset before it. `GaplessAsset.Web(muted = true)` keeps it silent after it is shown
+as well. Both need a WebView that supports muting; on an older one the page is not muted.
 
 The page is told when it is shown. `gapless.isShown()` returns true from then on, and a `gaplessshown`
 event fires on `window`. Use them to start a video or an animation from its beginning:

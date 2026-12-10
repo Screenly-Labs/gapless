@@ -77,6 +77,12 @@ class PlaylistRunner(
                 if (event.asset.id == awaiting?.id) skipAhead()
             }
             is GaplessEvent.Preloading -> log("Preloading: ${event.asset.id}")
+            // A rejected clip also gets a PlaybackError, which moves the schedule on.
+            is GaplessEvent.DecoderLimitReached -> Log.w(
+                TAG,
+                "${prefix}DecoderLimitReached: ${event.asset.id}, limit ${event.maxVideoDecoders}, " +
+                    if (event.rejected) "not played" else "played over the limit",
+            )
             is GaplessEvent.PreloadMissed ->
                 Log.w(TAG, "${prefix}PreloadMissed: ${event.asset.id} took ${event.elapsedMs}ms")
         }
@@ -108,6 +114,7 @@ class PlaylistRunner(
             is GaplessEvent.Preloading -> asset
             is GaplessEvent.PreloadMissed -> asset
             is GaplessEvent.PreloadError -> asset
+            is GaplessEvent.DecoderLimitReached -> asset
         }
 
     private val prefix = if (name.isEmpty()) "" else "[$name] "

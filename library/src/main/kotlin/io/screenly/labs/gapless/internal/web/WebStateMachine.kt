@@ -267,10 +267,11 @@ internal class WebStateMachine(
      * throughout. So the hidden slot is kept silent, and the page is told when its turn comes:
      * `gapless.isShown()` turns true and a `gaplessshown` event fires on its window.
      */
-    private fun reveal(slot: Int) {
+    /** Puts [slot]'s page on screen. It gets its sound unless its item is [muted]. */
+    private fun reveal(slot: Int, muted: Boolean) {
         renderState = renderState.copy(activeSlot = slot)
         shownView = views[slot]
-        for (s in views.indices) setMuted(s, s != slot)
+        for (s in views.indices) setMuted(s, muted || s != slot)
         views[slot]?.evaluateJavascript(SHOWN_EVENT_SCRIPT, null)
     }
 
@@ -396,7 +397,7 @@ internal class WebStateMachine(
 
     /** Puts [item], loaded in [slot], on screen and starts refreshing it if it asks for that. */
     private fun show(item: PlaybackItem.Web, slot: Int) {
-        reveal(slot)
+        reveal(slot, item.muted)
         shownItem = item
         onShown?.invoke(item.playbackId)
         // Its own job, not part of the transition: staging the next page cancels that one.
@@ -455,7 +456,7 @@ internal class WebStateMachine(
                     isRefreshing = false
 
                     logDebug("Refresh ready! Swapping instantly to slot $target.")
-                    reveal(target)
+                    reveal(target, item.muted)
 
                     delay(150)
                     if (renderState.activeSlot == target) restoreHiddenSlot()

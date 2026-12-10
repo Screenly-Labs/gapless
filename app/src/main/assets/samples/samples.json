@@ -383,6 +383,19 @@
       "uri": "file:///android_asset/samples/web_script_check.html"
     },
     {
+      "id": "web_sound",
+      "mimeType": "text/html",
+      "durationMs": 6000,
+      "uri": "file:///android_asset/samples/web_sound.html"
+    },
+    {
+      "id": "web_sound_muted",
+      "mimeType": "text/html",
+      "durationMs": 6000,
+      "muted": true,
+      "uri": "file:///android_asset/samples/web_sound.html"
+    },
+    {
       "id": "web_ready_8s",
       "mimeType": "text/html",
       "durationMs": 6000,

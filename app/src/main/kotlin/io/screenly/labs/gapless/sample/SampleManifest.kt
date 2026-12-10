@@ -142,6 +142,7 @@ class SampleManifest(
                     id, uri, viewportWidth = width, viewportHeight = height,
                     javaScript = a.optString("javaScript").takeIf { it.isNotEmpty() },
                     waitForPageReady = a.optBoolean("waitForPageReady"),
+                    muted = a.optBoolean("muted"),
                     fit = fit, backgroundColor = background,
                 )
                 null -> throw IllegalArgumentException("Sample \"$id\" has unsupported mimeType \"$mimeType\"")

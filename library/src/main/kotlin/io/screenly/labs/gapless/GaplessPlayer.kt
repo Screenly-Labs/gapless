@@ -51,7 +51,7 @@ public fun GaplessPlayer(
 ) {
     val layers by controller.layers.collectAsState()
     // One count of decoders for every layer of this player.
-    val decoderBudget = remember(videoConfig) { videoConfig.maxVideoDecoders?.let { DecoderBudget(it) } }
+    val decoderBudget = remember(videoConfig) { videoConfig.maxVideoDecoders?.let { DecoderBudget(it, videoConfig.rejectOverDecoderLimit) } }
 
     Box(modifier = modifier) {
         RotatedContainer(rotation = rotation.degrees) {
@@ -100,6 +100,7 @@ private fun PlayerLayer(
             o.onPreloadMissed = { assetId, elapsedMs -> controller.onPreloadMissed(assetId, elapsedMs) }
             o.onShown = { playbackId, startedAt -> controller.onShown(playbackId, startedAt) }
             o.onCompleted = { playbackId -> controller.onCompleted(playbackId) }
+            o.onDecoderLimit = { playbackId, limit, rejected -> controller.onDecoderLimit(playbackId, limit, rejected) }
         }
     }
 

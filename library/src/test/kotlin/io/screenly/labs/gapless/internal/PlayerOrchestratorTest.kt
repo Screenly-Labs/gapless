@@ -25,16 +25,24 @@ class PlayerOrchestratorTest {
     private val errors = mutableListOf<String>()
     private var orchestrator: PlayerOrchestrator? = null
 
-    private fun start(allow: Set<GaplessAsset.Kind>, eagerVideo: Boolean = false): PlayerOrchestrator =
+    private val limits = mutableListOf<Triple<java.util.UUID, Int, Boolean>>()
+
+    private fun start(
+        allow: Set<GaplessAsset.Kind>,
+        eagerVideo: Boolean = false,
+        budget: io.screenly.labs.gapless.internal.video.DecoderBudget? = null,
+    ): PlayerOrchestrator =
         PlayerOrchestrator(
             context = ApplicationProvider.getApplicationContext(),
             scope = scope.backgroundScope,
             commands = commands,
+            decoderBudget = budget,
             allow = allow,
             eagerVideo = eagerVideo,
         ).also { o ->
             o.onPreloadError = { assetId, message -> preloadErrors += assetId to message }
             o.onError = { errors += it }
+            o.onDecoderLimit = { id, limit, rejected -> limits += Triple(id, limit, rejected) }
             orchestrator = o
             scope.runCurrent()
         }
@@ -71,6 +79,38 @@ class PlayerOrchestratorTest {
         assertEquals(listOf("Video assets are not allowed in this layer"), errors)
         assertNull(o.video)
         assertEquals(ActiveContent.NONE, o.activeContent)
+    }
+
+    @Test
+    fun `a video beyond a strict decoder limit is not played`() {
+        val budget = io.screenly.labs.gapless.internal.video.DecoderBudget(1, strict = true)
+        budget.acquire(playing = true) {} // another layer's clip is on screen
+        val o = start(allow = GaplessAsset.Kind.entries.toSet(), budget = budget)
+        val clip = video("clip")
+
+        send(PlayerCommand.Prepare(clip))
+        send(PlayerCommand.Play(clip))
+
+        assertEquals(listOf(Triple(clip.playbackId, 1, true)), limits)
+        assertEquals(listOf("No video decoder is free: all 1 allowed by maxVideoDecoders are in use"), errors)
+        assertEquals("the layer keeps what it was showing", ActiveContent.NONE, o.activeContent)
+        assertEquals(1, budget.inUse)
+    }
+
+    @Test
+    fun `a video beyond a decoder limit that isn't strict is played and reported`() {
+        val budget = io.screenly.labs.gapless.internal.video.DecoderBudget(1)
+        budget.acquire(playing = true) {}
+        val o = start(allow = GaplessAsset.Kind.entries.toSet(), budget = budget)
+        val clip = video("clip")
+
+        send(PlayerCommand.Prepare(clip))
+        send(PlayerCommand.Play(clip))
+
+        assertEquals(listOf(Triple(clip.playbackId, 1, false)), limits)
+        assertEquals(emptyList<String>(), errors)
+        assertEquals(ActiveContent.VIDEO, o.activeContent)
+        assertEquals(2, budget.inUse)
     }
 
     @Test
