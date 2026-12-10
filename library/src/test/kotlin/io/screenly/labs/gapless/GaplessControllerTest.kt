@@ -569,6 +569,24 @@ class GaplessControllerTest {
     }
 
     @Test
+    fun `a clip refused for the decoder limit gets DecoderLimitReached and then PlaybackError`() = runTest {
+        val h = started(video("a"))
+        val a = h.plays.single()
+
+        h.controller.onDecoderLimit(a.playbackId, limit = 1, rejected = true)
+        h.controller.onPlaybackError("No video decoder is free")
+        runCurrent()
+
+        val limit = h.eventsOf<GaplessEvent.DecoderLimitReached>().single()
+        assertEquals("a", limit.asset.id)
+        assertEquals(a.playbackId, limit.playbackId)
+        assertEquals(1, limit.maxVideoDecoders)
+        assertTrue(limit.rejected)
+        assertEquals("a", h.eventsOf<GaplessEvent.PlaybackError>().single().asset.id)
+        assertNull(h.current)
+    }
+
+    @Test
     fun `the end of a video already replaced or stopped is not reported`() = runTest {
         val h = started(video("a"))
         val a = h.plays.single()
@@ -708,6 +726,20 @@ class GaplessControllerTest {
         assertEquals(headers, (v as PlaybackItem.Video).requestHeaders)
         assertEquals(headers, (i as PlaybackItem.Image).requestHeaders)
         assertEquals(headers, (w as PlaybackItem.Web).requestHeaders)
+    }
+
+    @Test
+    fun `a web page's muted flag reaches what it plays as, and is off unless asked for`() = runTest {
+        val h = Harness(this)
+        runCurrent()
+
+        h.controller.prepareNext(GaplessAsset.Web("quiet", "https://example.com", muted = true))
+        h.controller.prepareNext(GaplessAsset.Web("loud", "https://example.org"))
+        runCurrent()
+
+        val (quiet, loud) = h.prepares
+        assertTrue((quiet as PlaybackItem.Web).muted)
+        assertFalse((loud as PlaybackItem.Web).muted)
     }
 
     @Test

@@ -40,6 +40,11 @@ package io.screenly.labs.gapless
  * only staged if none is spare, and a next clip gets one only while one is spare. Without one its
  * cut is a hard cut, decided clip by clip. Set it to what the device runs reliably at the
  * resolution you play.
+ * @param rejectOverDecoderLimit Off by default. What happens when more layers want to show video
+ * than [maxVideoDecoders] allows. Off, the clip is played anyway, one decoder over the limit, and
+ * the device decides what happens. On, the clip is not played: the layer keeps what it was showing
+ * and the clip gets a [GaplessEvent.PlaybackError]. Either way a
+ * [GaplessEvent.DecoderLimitReached] says so. It does nothing without [maxVideoDecoders].
  * @param surfaceView Off by default. Draw video on a `SurfaceView`, which the system composites by
  * itself, so that a web page or anything else redrawn in the player can't hold video frames back.
  * On TV chips a busy page beside a `TextureView` video, the default, can make the video stutter.
@@ -62,6 +67,7 @@ public data class GaplessVideoConfig(
     val hardCuts: Boolean = false,
     val maxVideoDecoders: Int? = null,
     val surfaceView: Boolean = false,
+    val rejectOverDecoderLimit: Boolean = false,
 ) {
     init {
         require(maxVideoDecoders == null || maxVideoDecoders >= 1) { "maxVideoDecoders must be at least 1, was $maxVideoDecoders" }

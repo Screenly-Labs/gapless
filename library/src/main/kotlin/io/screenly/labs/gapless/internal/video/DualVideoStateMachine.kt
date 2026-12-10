@@ -25,6 +25,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.screenly.labs.gapless.GaplessVideoConfig
@@ -85,12 +86,33 @@ internal class DualVideoStateMachine(
         arrayOf(TextureView(context).apply { isOpaque = true }, TextureView(context).apply { isOpaque = true })
     }
 
-    // The slot whose player draws on the shared SurfaceView, or -1 before the first clip plays.
+    // The slot whose clip belongs on the shared SurfaceView, or -1 before the first clip plays.
     private var surfaceOwner = -1
+
+    // The slot whose player really has the SurfaceView, or -1. It trails [surfaceOwner] while the
+    // owner's decoder does not exist yet.
+    private var surfaceHolder = -1
+
+    // Whether each slot's player has a video decoder open.
+    private val decoderUp = BooleanArray(2)
+
+    // Whether each slot's decoder takes the frames it has already decoded along to a new surface.
+    // The older OMX decoders do: Android moves their buffers to the new surface with them. Any
+    // other decoder is assumed to lose those frames, as the test TV's Codec2 decoder does.
+    private val movesFrames = BooleanArray(2)
+
+    // Per slot: the next frame released is the one the staged clip was paused on, drawn on the
+    // surface it has just been given. Set on the main thread, cleared on the playback thread.
+    private val stillNext = arrayOf(AtomicBoolean(false), AtomicBoolean(false))
 
     private fun ExoPlayer.attach(slot: Int) {
         when (val view = views[slot]) {
-            is SurfaceView -> if (slot == surfaceOwner) setVideoSurfaceView(view)
+            // A new player has no decoder; it gets the surface once it has one. See giveSurface.
+            is SurfaceView -> {
+                decoderUp[slot] = false
+                movesFrames[slot] = false
+                if (surfaceHolder == slot) surfaceHolder = -1
+            }
             is TextureView -> setVideoTextureView(view)
         }
     }
@@ -98,16 +120,52 @@ internal class DualVideoStateMachine(
     /**
      * Hands the shared SurfaceView to [slot]. A surface takes one decoder at a time, so the slot
      * that had it lets go first; its last frame stays up until the new decoder draws.
+     *
+     * A player is given the surface only once its decoder exists. A decoder created with no
+     * surface draws through the GPU, like any other layer. One created on the SurfaceView itself
+     * may be wired to the chip's hardware video plane, and some TVs blank that plane when the
+     * decoder lets go of the surface at the next cut, which shows as a black blink.
+     * docs/surfaceview-cuts.md has the measurements and what this order costs.
+     *
+     * Returns true when the clip starts over on the surface, so its start is the first frame
+     * after it is next ready.
      */
-    private fun giveSurface(slot: Int): Boolean {
+    private fun giveSurface(slot: Int, opening: Boolean = false): Boolean {
         val view = views[slot] as? SurfaceView ?: return false
         if (surfaceOwner == slot) return false
-        if (surfaceOwner >= 0) players[surfaceOwner].clearVideoSurfaceView(view)
+        if (surfaceHolder >= 0) players[surfaceHolder].clearVideoSurfaceView(view)
+        surfaceHolder = -1
         surfaceOwner = slot
+        // A clip that is ready with no decoder reported is on a device that opens none without
+        // a surface. One whose decoder is only now being opened ([opening]) is ready already,
+        // from having its source opened ahead, and still has to wait for the decoder.
+        if (!decoderUp[slot] && (opening || players[slot].playbackState != Player.STATE_READY)) {
+            val generation = slotGeneration[slot]
+            handler.postDelayed({
+                if (!released && slotGeneration[slot] == generation && surfaceOwner == slot && surfaceHolder != slot) {
+                    attachSurface(slot)
+                }
+            }, DECODER_WAIT_MS)
+            return true
+        }
+        return attachSurface(slot)
+    }
+
+    private fun attachSurface(slot: Int, fresh: Boolean = false): Boolean {
+        val view = views[slot] as? SurfaceView ?: return false
+        surfaceHolder = slot
         val p = players[slot]
         p.setVideoSurfaceView(view)
+        // A decoder that has only just been created has shown nothing yet and has nothing to redo.
+        if (fresh) return false
         // A staged clip has already decoded its first frames into buffers of the surface it had
-        // while it waited. Some decoders can't show those on the new one and drop them silently,
+        // while it waited. A decoder that brings them along needs nothing more: the player draws
+        // the frame the clip is paused on at once, and the clip's start is the frame after that.
+        if (movesFrames[slot]) {
+            stillNext[slot].set(true)
+            return false
+        }
+        // Other decoders can't show those frames on the new surface and drop them silently,
         // a third of a second of video on the test TV. A seek makes the decoder start over, on
         // buffers of this surface. A seek to where the player already is does nothing, so it goes
         // a millisecond on and straight back; staying there would skip the clip's first frame.
@@ -310,6 +368,25 @@ internal class DualVideoStateMachine(
     /** The clip on screen reached its end. Reported once per play. */
     var onCompletedCallback: ((playbackId: UUID) -> Unit)? = null
 
+    /** The clip with [playbackId] was given a decoder beyond the shared budget. */
+    var onOverLimitCallback: ((playbackId: UUID) -> Unit)? = null
+
+    /**
+     * Whether a clip can be put on screen here within the shared budget. Always true unless the
+     * budget is strict. A decoder this engine already holds is enough: the playing clip's is
+     * freed for the next one at a hard cut, and a staged clip's is its own.
+     */
+    fun canPlay(): Boolean {
+        val budget = decoderBudget ?: return true
+        return !budget.strict || leases.any { it != null } || budget.hasRoomToPlay()
+    }
+
+    /** Lets go of the staged clip with [playbackId], which is not going to be played. */
+    fun dropStaged(playbackId: UUID) {
+        val slot = inactiveSlot
+        if (items[slot]?.playbackId == playbackId) clearSlot(slot, keepFrame = true)
+    }
+
     /** The last clip [onCompletedCallback] was called for, so a repeated end isn't reported twice. */
     private var completedId: UUID? = null
 
@@ -383,6 +460,7 @@ internal class DualVideoStateMachine(
             return true
         }
         leases[slot] = budget.acquire(playing) { onDecoderRevoked(slot) } ?: return false
+        if (budget.overLimit) items[slot]?.let { onOverLimitCallback?.invoke(it.playbackId) }
         return true
     }
 
@@ -443,6 +521,7 @@ internal class DualVideoStateMachine(
         val p = players[target]
         // Before the clip starts, so that the first frame released, which reports the start, is
         // one on the screen. A parked clip gets the surface once the outgoing one has let go.
+        stillNext[target].set(false)
         startWhenReady[target] = !deferred[target] && giveSurface(target)
         p.volume = item.volume
         p.playWhenReady = true
@@ -463,7 +542,7 @@ internal class DualVideoStateMachine(
             deferred[target] = false
             setReady(target, false)
             clearSlot(old, keepFrame = true)
-            giveSurface(target)
+            giveSurface(target, opening = true)
             if (size(target) == null) {
                 setSize(target, item.sizeHint)
                 setFraming(target, item.framing)
@@ -506,6 +585,12 @@ internal class DualVideoStateMachine(
 
     private fun onFirstFrame(slot: Int) {
         setReady(slot, true)
+        // A clip with no audio track to open can stay ready all through its hard cut, and then no
+        // change of state follows to start the watch for its first moving frame.
+        if (startWhenReady[slot] && players[slot].playbackState == Player.STATE_READY) {
+            startWhenReady[slot] = false
+            if (slot == currentSlot && awaitingStart == items[slot]?.playbackId) watchFrames[slot].set(true)
+        }
         if (slot != pendingFlip) return
         pendingFlip = -1
         if (trialPlaybackId != null && items[slot]?.playbackId == trialPlaybackId) {
@@ -534,6 +619,7 @@ internal class DualVideoStateMachine(
         releaseDecoder(slot)
         retryCount[slot] = 0
         watchFrames[slot].set(false)
+        stillNext[slot].set(false)
         startWhenReady[slot] = false
         if (pendingFlip == slot) pendingFlip = -1
         if (timelineSlot == slot) stopTimeline()
@@ -941,11 +1027,40 @@ internal class DualVideoStateMachine(
                 repeatMode = Player.REPEAT_MODE_OFF
                 // Runs on the playback thread for every frame; only a watched slot posts anything.
                 setVideoFrameMetadataListener { _, _, _, _ ->
+                    if (stillNext[slot].compareAndSet(true, false)) return@setVideoFrameMetadataListener
                     if (watchFrames[slot].compareAndSet(true, false)) handler.post { onFrameReleased(slot) }
                 }
+                if (surfaceView) addAnalyticsListener(object : AnalyticsListener {
+                    override fun onVideoDecoderInitialized(
+                        eventTime: AnalyticsListener.EventTime,
+                        decoderName: String,
+                        initializedTimestampMs: Long,
+                        initializationDurationMs: Long,
+                    ) {
+                        if (players[slot] !== this@apply) return
+                        decoderUp[slot] = true
+                        movesFrames[slot] = decoderName.startsWith("OMX.")
+                        if (slot == surfaceOwner && surfaceHolder != slot) attachSurface(slot, fresh = true)
+                    }
+
+                    override fun onVideoDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
+                        if (players[slot] !== this@apply) return
+                        decoderUp[slot] = false
+                        movesFrames[slot] = false
+                        // So that the decoder that replaces it is not created on the surface.
+                        if (surfaceHolder == slot) {
+                            (views[slot] as? SurfaceView)?.let(::clearVideoSurfaceView)
+                            surfaceHolder = -1
+                        }
+                    }
+                })
                 addListener(object : Player.Listener {
                     override fun onRenderedFirstFrame() = onFirstFrame(slot)
                     override fun onPlaybackStateChanged(playbackState: Int) {
+                        // No decoder reported itself: the player can't open one with no surface.
+                        if (playbackState == Player.STATE_READY && slot == surfaceOwner && surfaceHolder != slot) {
+                            if (attachSurface(slot)) return
+                        }
                         if (playbackState == Player.STATE_ENDED) onPlaybackEnded(slot)
                         // A staged clip has no surface to draw a first frame on until its cut.
                         if (playbackState == Player.STATE_READY && surfaceView && slot != surfaceOwner && !deferred[slot]) {
@@ -970,6 +1085,8 @@ internal class DualVideoStateMachine(
         const val TAG = "GaplessVideo"
         const val RETRY_DELAY_MS = 1_000L
         const val SURFACE_HOLD_MS = 500L
+        // How long a clip waits for its decoder to exist before it takes the surface anyway.
+        const val DECODER_WAIT_MS = 1_000L
         const val CUT_RETRY_DELAY_MS = 150L
         const val RECLAIM_STREAK_FOR_HARD_CUTS = 2
         const val RETRY_FORGET_MS = 30_000L

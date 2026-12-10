@@ -53,6 +53,26 @@ public sealed class GaplessEvent {
     public data class PreloadMissed(val asset: GaplessAsset, val preloadMs: Long, val elapsedMs: Long, override val timestamp: Long = System.currentTimeMillis()) : GaplessEvent()
 
     /**
+     * A video needed a decoder when every one allowed by [GaplessVideoConfig.maxVideoDecoders]
+     * was already held by a clip on screen in another layer, so more layers want to show video
+     * than the limit allows.
+     *
+     * With [rejected] false the clip is played anyway, one decoder over the limit, and the device
+     * decides what happens. With [rejected] true, which is
+     * [GaplessVideoConfig.rejectOverDecoderLimit], the clip is not played: the layer keeps what it
+     * was showing and a [PlaybackError] for the clip follows, so move on to another asset.
+     *
+     * Not emitted for a next clip that finds no spare decoder; that clip only gets a hard cut.
+     */
+    public data class DecoderLimitReached(
+        val asset: GaplessAsset,
+        val playbackId: UUID,
+        val maxVideoDecoders: Int,
+        val rejected: Boolean,
+        override val timestamp: Long = System.currentTimeMillis(),
+    ) : GaplessEvent()
+
+    /**
      * The asset failed to load and was never shown. A later [GaplessController.play] of it loads it
      * again. If a [GaplessController.play] was already waiting on this asset, this event ends it:
      * the previous asset stays on screen and no [Started] follows, so move on to another asset.

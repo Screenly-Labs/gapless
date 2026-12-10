@@ -147,6 +147,12 @@ internal class PlayerOrchestrator(
     /** A video on screen played to its end. */
     var onCompleted: ((playbackId: UUID) -> Unit)? = null
 
+    /**
+     * The video with [playbackId] needed a decoder beyond the [limit] the player's layers share.
+     * [rejected] says it was refused instead of played; an error for it follows.
+     */
+    var onDecoderLimit: ((playbackId: UUID, limit: Int, rejected: Boolean) -> Unit)? = null
+
     init {
         if (eagerVideo && GaplessAsset.Kind.Video in allow) videoEngine()
         web.onError = { message -> onError?.invoke(message) }
@@ -179,6 +185,9 @@ internal class PlayerOrchestrator(
                 if (cover != ActiveContent.NONE) coverHandler.postDelayed(::uncover, UNCOVER_DELAY_MS)
             }
             v.onCompletedCallback = { playbackId -> onCompleted?.invoke(playbackId) }
+            v.onOverLimitCallback = { playbackId ->
+                decoderBudget?.let { onDecoderLimit?.invoke(playbackId, it.maxVideoDecoders, false) }
+            }
             video = v
         }
 
@@ -279,6 +288,17 @@ internal class PlayerOrchestrator(
     private fun play(item: PlaybackItem) {
         refusal(item)?.let { message ->
             Log.w(TAG, "${item.assetId}: $message")
+            onError?.invoke(message)
+            return
+        }
+        if (item is PlaybackItem.Video && decoderBudget != null && !videoEngine().canPlay()) {
+            // Checked before anything on screen is touched, so the layer keeps what it shows.
+            val limit = decoderBudget.maxVideoDecoders
+            val message = "No video decoder is free: all $limit allowed by maxVideoDecoders are in use"
+            Log.w(TAG, "${item.assetId}: $message")
+            videoEngine().dropStaged(item.playbackId)
+            if (preparedPlaybackId == item.playbackId) preparedPlaybackId = null
+            onDecoderLimit?.invoke(item.playbackId, limit, true)
             onError?.invoke(message)
             return
         }

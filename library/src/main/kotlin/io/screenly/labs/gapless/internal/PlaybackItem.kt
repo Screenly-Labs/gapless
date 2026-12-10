@@ -50,6 +50,8 @@ internal sealed class PlaybackItem {
         val javaScript: String? = null,
         val javaScriptOrigins: Set<String> = emptySet(),
         val waitForReady: Boolean = false,
+        /** The page stays silent while it is shown. */
+        val muted: Boolean = false,
         /** The size in CSS pixels to lay the page out at, scaled to the player; null fills it. */
         val viewport: ContentSize? = null,
         val framing: Framing = Framing(),

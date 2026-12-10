@@ -143,6 +143,9 @@ public sealed interface GaplessAsset {
      * finished. The page itself or [javaScript] can make the call. A page that never calls it is
      * shown anyway when [GaplessController.play] times out waiting, as an unpainted page is. Any
      * page in the WebView can call `gapless.ready()`, but it only ever decides when to show the page.
+     * @property muted Keep the page silent while it is on screen, as it already is while it loads
+     * out of sight. Off by default. A page has no volume level, only sound or none. It needs a
+     * WebView that supports muting; on an older one the page is not muted.
      * @property requestHeaders Sent with the request for the page itself, and again on each
      * refresh, not with the scripts, images or frames it loads; those use the page's cookies.
      */
@@ -155,6 +158,7 @@ public sealed interface GaplessAsset {
         val javaScript: String? = null,
         val javaScriptOrigins: Set<String>? = null,
         val waitForPageReady: Boolean = false,
+        val muted: Boolean = false,
         override val fit: GaplessFit = GaplessFit.Contain,
         override val backgroundColor: Int = BLACK,
         override val requestHeaders: Map<String, String> = emptyMap(),

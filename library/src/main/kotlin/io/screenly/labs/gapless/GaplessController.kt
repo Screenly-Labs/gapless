@@ -165,6 +165,7 @@ public class GaplessController(
         data class PlaybackError(val message: String) : Intent
         data class Shown(val playbackId: UUID, val startedAt: Long?) : Intent
         data class Completed(val playbackId: UUID) : Intent
+        data class DecoderLimit(val playbackId: UUID, val limit: Int, val rejected: Boolean) : Intent
     }
 
     private val intents = Channel<Intent>(Channel.UNLIMITED)
@@ -358,6 +359,11 @@ public class GaplessController(
         intents.trySend(Intent.Completed(playbackId))
     }
 
+    /** The video with [playbackId] needed a decoder beyond the [limit] the layers share. */
+    internal fun onDecoderLimit(playbackId: UUID, limit: Int, rejected: Boolean) {
+        intents.trySend(Intent.DecoderLimit(playbackId, limit, rejected))
+    }
+
     private suspend fun handle(intent: Intent) {
         when (intent) {
             is Intent.Start -> handleStart(intent.asset)
@@ -385,6 +391,16 @@ public class GaplessController(
                 // Only the current asset: a report about one already replaced or stopped is stale.
                 val asset = currentAsset?.takeIf { currentItem?.playbackId == intent.playbackId }
                 if (asset != null) eventSink.tryEmit(GaplessEvent.Completed(asset, intent.playbackId))
+            }
+            is Intent.DecoderLimit -> {
+                // The clip being played, or one staged behind an image or a page.
+                val asset = currentAsset?.takeIf { currentItem?.playbackId == intent.playbackId }
+                    ?: preparedAsset?.takeIf { preparedItem?.playbackId == intent.playbackId }
+                if (asset != null) {
+                    eventSink.tryEmit(
+                        GaplessEvent.DecoderLimitReached(asset, intent.playbackId, intent.limit, intent.rejected),
+                    )
+                }
             }
         }
     }
@@ -732,6 +748,7 @@ public class GaplessController(
                 javaScript = g.javaScript?.takeIf { it.isNotBlank() },
                 javaScriptOrigins = g.javaScriptOrigins ?: defaultScriptOrigins(g.uri),
                 waitForReady = g.waitForPageReady,
+                muted = g.muted,
                 viewport = ContentSize.of(g.viewportWidth, g.viewportHeight),
                 framing = framing,
                 requestHeaders = g.requestHeaders,

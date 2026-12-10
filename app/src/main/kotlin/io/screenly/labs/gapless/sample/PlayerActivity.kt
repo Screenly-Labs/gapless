@@ -63,6 +63,7 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_HOLD_MS = "holdMs"
         const val EXTRA_FALLBACK = "fallback"
         const val EXTRA_DECODERS = "decoders"
+        const val EXTRA_REJECT_OVER_LIMIT = "rejectOverLimit"
         const val EXTRA_ROTATION = "rotation"
         const val EXTRA_PLAYLIST2 = "playlist2"
         const val EXTRA_IDS2 = "ids2"
@@ -187,6 +188,7 @@ class PlayerActivity : ComponentActivity() {
             enableDecoderFallback = intent.getBooleanExtra(EXTRA_FALLBACK, false),
             // How many video decoders the layers share; without it each uses up to two.
             maxVideoDecoders = intent.getIntExtra(EXTRA_DECODERS, 0).takeIf { it > 0 },
+            rejectOverDecoderLimit = intent.getBooleanExtra(EXTRA_REJECT_OVER_LIMIT, false),
             // Video on SurfaceViews, which a busy page can't slow down. Only when not rotated.
             surfaceView = intent.getBooleanExtra(EXTRA_SURFACE, false),
             // maxBufferMs >= the clip length so ExoPlayer can preload the next clip across the
