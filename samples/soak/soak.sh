@@ -5,8 +5,13 @@
 #
 # Defaults: 24 hours, a sample every 300 seconds. Set ANDROID_SERIAL to pick the device (an
 # ip:port is reconnected if it drops), SOAK_PLAYLIST for another playlist than "soak", and
-# SOAK_EXTRAS for extra launch extras, for example SOAK_EXTRAS="--ef volume 1". Writes into soak-<date>/ in the current directory, then runs
-# report.py on it. Keep the computer awake and on the same network as the device.
+# SOAK_EXTRAS for the launch extras, which replace the default "--ef volume 0". They pick the mode
+# under test, for example two layers on SurfaceViews sharing two decoders:
+#
+#   SOAK_EXTRAS="--ef volume 0 --ez surface true --ei layers 2 --ei decoders 2" samples/soak/soak.sh 8
+#
+# Writes into soak-<date>/ in the current directory, then runs report.py on it. Keep the computer
+# awake and on the same network as the device.
 
 set -u
 HOURS=${1:-24}
@@ -45,8 +50,10 @@ launch
 # The player's logs, restarted whenever adb drops.
 (
     while [ "$(date +%s)" -lt "$END" ]; do
+        # vsyncbridge is how MediaTek TVs log their hardware video plane opening and closing, which
+        # shows as a blink at a cut. Other devices have no such tag and log nothing under it.
         $A logcat -v time GaplessPlayer:V GaplessVideo:V WebStateMachine:W AndroidRuntime:E ActivityManager:I \
-            lowmemorykiller:V lmkd:V '*:S' >> "$OUT/logcat.txt" 2>/dev/null
+            lowmemorykiller:V lmkd:V vsyncbridge:I '*:S' >> "$OUT/logcat.txt" 2>/dev/null
         echo "--- logcat ended $(date '+%F %T')" >> "$OUT/logcat.txt"
         sleep 10
         reconnect

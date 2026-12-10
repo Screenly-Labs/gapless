@@ -193,7 +193,22 @@ When the run ends it writes `summary.md` with `soak/report.py`, which you can al
 python3 samples/soak/report.py soak-20261122-2114
 ```
 
-The summary covers reboots, restarts, crashes, ANRs and low-memory kills, starts and errors per asset (flagging errors on working assets), the hold at each video cut, and the first, last, highest and hourly trend of every resource. Set `ANDROID_SERIAL` to pick the device, `SOAK_PLAYLIST` to play another playlist, for example `SOAK_PLAYLIST=websites`, and `SOAK_EXTRAS` for launch extras, for example `SOAK_EXTRAS="--ef volume 1"`. The script grants the app permission to draw over other apps, so its watchdog can reopen the player after a kill. The computer has to stay on and on the device's network for the whole run.
+The summary covers:
+
+- how the app was launched, so two runs can be told apart
+- reboots, restarts, crashes, ANRs and low-memory kills
+- starts and errors per asset, flagging errors on working assets
+- what the video engine had to do: switches to hard cuts, decoders lost or taken by another layer, stalls, the errors it retried, clips played over the decoder limit or refused by it, and on MediaTek TVs how often the hardware video plane opened and closed
+- the hold at each video cut
+- the first, last, highest and hourly trend of every resource
+
+Set `ANDROID_SERIAL` to pick the device and `SOAK_PLAYLIST` to play another playlist, for example `SOAK_PLAYLIST=websites`. `SOAK_EXTRAS` holds the launch extras and picks the mode under test. It replaces the default `--ef volume 0`, so repeat that if the run should stay muted:
+
+```sh
+SOAK_EXTRAS="--ef volume 0 --ez surface true --ei layers 2 --ei decoders 2" samples/soak/soak.sh 8
+```
+
+With two layers the counts add both layers up, and the hold at a cut is measured inside each layer. The script grants the app permission to draw over other apps, so its watchdog can reopen the player after a kill. The computer has to stay on and on the device's network for the whole run.
 
 ## Regenerating
 
