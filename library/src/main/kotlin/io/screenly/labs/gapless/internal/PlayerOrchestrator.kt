@@ -272,13 +272,13 @@ internal class PlayerOrchestrator(
             }
             is PlaybackItem.Image -> {
                 if (activeContent != ActiveContent.WEB) web.clear()
-                if (activeContent != ActiveContent.VIDEO) video?.clear()
+                if (activeContent != ActiveContent.VIDEO) clearVideo()
                 image.prepare(item)
                 lastPreparedContent = ActiveContent.IMAGE
             }
             is PlaybackItem.Web -> {
                 if (activeContent != ActiveContent.IMAGE) image.clear()
-                if (activeContent != ActiveContent.VIDEO) video?.clear()
+                if (activeContent != ActiveContent.VIDEO) clearVideo()
                 web.prepare(item)
                 lastPreparedContent = ActiveContent.WEB
             }
@@ -351,6 +351,15 @@ internal class PlayerOrchestrator(
         video?.clear()
         image.clear()
         web.clear()
+    }
+
+    /**
+     * Frees the video engine while something else is staged. A video that has only just been
+     * replaced is still on its SurfaceView under [videoHold], and clearing it now would blank the
+     * surface and lay it out afresh in view; it has been retired, which frees it once it is gone.
+     */
+    private fun clearVideo() {
+        if (!videoHold) video?.clear()
     }
 
     private fun cleanup(content: ActiveContent) {

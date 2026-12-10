@@ -36,6 +36,8 @@ import java.util.Locale
  * samples/sync/compare.py lines two devices' logs up.
  *
  * @param lateMs Cuts this much after each slot starts, to test how a late device catches up.
+ * @param layer The layer the schedule plays in. Only that layer's events move it, so two runners
+ *   can share one [controller], each with its own layer.
  */
 @OptIn(ExperimentalGaplessApi::class)
 class SyncedRunner(
@@ -43,9 +45,13 @@ class SyncedRunner(
     private val sync: ClockSync,
     private val anchor: Boolean = true,
     private val lateMs: Long = 0,
+    private val layer: Int = 0,
+    val controller: GaplessController =
+        GaplessController(scope = scope, preloadMs = 3_000, clock = GaplessClock { sync.now() }),
     private val resolve: (List<String>) -> List<SampleItem>?,
 ) {
-    val controller = GaplessController(scope = scope, preloadMs = 3_000, clock = GaplessClock { sync.now() })
+    // Layer 0 logs as it always has, which samples/sync/compare.py reads; other layers say which.
+    private val prefix = if (layer == 0) "" else "layer=$layer "
 
     private val _status = MutableStateFlow("waiting for the leader")
 
@@ -59,7 +65,8 @@ class SyncedRunner(
     private val outcomes = Channel<Unit>(Channel.CONFLATED)
 
     fun start() {
-        sync.start(scope)
+        // Runners that share a controller share the clock too; the first layer's runner runs it.
+        if (layer == 0) sync.start(scope)
         scope.launch { controller.events.collect(::onEvent) }
         scope.launch {
             sync.session.filterNotNull().collectLatest { session ->
@@ -125,21 +132,21 @@ class SyncedRunner(
     private fun onEvent(event: GaplessEvent) {
         val slot = pending
         when (event) {
-            is GaplessEvent.Started -> if (slot != null && event.asset.id == slot.asset.id) {
+            is GaplessEvent.Started -> if (slot != null && event.asset.layer == layer && event.asset.id == slot.asset.id) {
                 pending = null
                 val late = sync.fromWallClock(event.timestamp) - slot.startMs
-                Log.i(TAG, "slot=${slot.n} asset=${slot.asset.id} late=${late}ms " +
+                Log.i(TAG, "${prefix}slot=${slot.n} asset=${slot.asset.id} late=${late}ms " +
                     "offset=${"%.1f".format(Locale.ROOT, sync.offsetMs)}ms rtt=${"%.1f".format(Locale.ROOT, sync.rttMs)}ms")
                 _status.value = "${if (sync.isLeader) "leader" else "follower"}  slot ${slot.n}  " +
                     "late ${late} ms  rtt ${"%.1f".format(Locale.ROOT, sync.rttMs)} ms"
                 outcomes.trySend(Unit)
             }
-            is GaplessEvent.PlaybackError -> {
+            is GaplessEvent.PlaybackError -> if (event.asset.layer == layer) {
                 Log.e(TAG, "slot=${slot?.n} ${event.asset.id} failed: ${event.message}")
                 pending = null
                 outcomes.trySend(Unit)
             }
-            is GaplessEvent.PreloadError -> {
+            is GaplessEvent.PreloadError -> if (event.asset.layer == layer) {
                 Log.e(TAG, "${event.asset.id} failed to load: ${event.message}")
                 // Only the asset being cut to matters now; a failed staged one loads again on play().
                 if (slot != null && event.asset.id == slot.asset.id) {
