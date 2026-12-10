@@ -1,13 +1,18 @@
 package io.screenly.labs.gapless.internal
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.screenly.labs.gapless.GaplessAsset
+import io.screenly.labs.gapless.GaplessPlacement
 import io.screenly.labs.gapless.GaplessVideoConfig
 import io.screenly.labs.gapless.GaplessWebConfig
 import io.screenly.labs.gapless.internal.image.ImageStateMachine
+import io.screenly.labs.gapless.internal.video.DecoderBudget
 import io.screenly.labs.gapless.internal.video.DualVideoStateMachine
 import io.screenly.labs.gapless.internal.web.WebStateMachine
 import kotlinx.coroutines.CancellationException
@@ -38,16 +43,75 @@ internal class PlayerOrchestrator(
     context: Context,
     scope: CoroutineScope,
     commands: Flow<PlayerCommand>,
-    videoConfig: GaplessVideoConfig = GaplessVideoConfig(),
+    private val videoConfig: GaplessVideoConfig = GaplessVideoConfig(),
     webConfig: GaplessWebConfig = GaplessWebConfig(),
+    /** The video decoders this layer shares with the player's other layers. */
+    private val decoderBudget: DecoderBudget? = null,
+    /** The kinds of asset this layer plays. One of another kind is refused and reported. */
+    private val allow: Set<GaplessAsset.Kind> = GaplessAsset.Kind.entries.toSet(),
+    /**
+     * Build the video engine, and its two ExoPlayers, with the orchestrator. Otherwise they are
+     * built for the first video, so a layer that only shows a ticker or a logo never has them.
+     */
+    eagerVideo: Boolean = true,
+    /** Whether video may be drawn on SurfaceViews: the player isn't rotated. */
+    private val surfaceView: Boolean = false,
 ) {
+    private val context = context
 
-    val video = DualVideoStateMachine(context, videoConfig)
+    /** Null until this layer plays video, and always in a layer that doesn't allow it. */
+    var video: DualVideoStateMachine? by mutableStateOf(null)
+        private set
     val image = ImageStateMachine(context, scope)
     val web = WebStateMachine(context, scope, webConfig)
 
     var activeContent by mutableStateOf(ActiveContent.NONE)
         private set
+
+    /**
+     * The image or page a video on a SurfaceView has just replaced, still drawn over it. A staged
+     * clip has no surface until its cut, so its first frame arrives a moment after; until then the
+     * surface would show black, or the video before last.
+     */
+    var cover by mutableStateOf(ActiveContent.NONE)
+        private set
+    private val coverHandler = Handler(Looper.getMainLooper())
+
+    // A prepare that arrived while a cover was up. Loading it at once could clear or reuse what
+    // the cover is showing, so it waits the few hundred milliseconds until the cover goes.
+    private var heldPrepare: PlaybackItem? = null
+
+    private fun uncover() {
+        coverHandler.removeCallbacksAndMessages(null)
+        val covering = cover
+        if (covering != ActiveContent.NONE) {
+            cover = ActiveContent.NONE
+            if (covering != activeContent) cleanup(covering)
+        }
+        heldPrepare?.let { held ->
+            heldPrepare = null
+            prepare(held)
+        }
+    }
+
+    /**
+     * A video on a SurfaceView that an image or a page has just replaced, still in place under it.
+     * The surface leaves the screen at once when its view does, but the window frame that draws
+     * the image or page can be a few frames behind, which would show as black.
+     */
+    var videoHold by mutableStateOf(false)
+        private set
+    private val holdHandler = Handler(Looper.getMainLooper())
+
+    private fun endVideoHold() {
+        holdHandler.removeCallbacksAndMessages(null)
+        videoHold = false
+    }
+
+    // What replaced the video has been drawn; a couple of frames later the surface can go.
+    private fun onReplacementShown() {
+        if (videoHold) holdHandler.postDelayed(::endVideoHold, HOLD_AFTER_SHOWN_MS)
+    }
 
     private var lastPreparedContent: ActiveContent = ActiveContent.NONE
 
@@ -63,7 +127,7 @@ internal class PlayerOrchestrator(
         return when (lastPreparedContent) {
             ActiveContent.IMAGE -> image.isPrepareComplete
             ActiveContent.WEB   -> web.pageCommitted
-            ActiveContent.VIDEO -> video.isNextReady
+            ActiveContent.VIDEO -> video?.isNextReady == true
             ActiveContent.NONE  -> false
         }
     }
@@ -84,21 +148,51 @@ internal class PlayerOrchestrator(
     var onCompleted: ((playbackId: UUID) -> Unit)? = null
 
     init {
-        video.onErrorCallback = { message -> onError?.invoke(message) }
-        video.onPreloadErrorCallback = { assetId, message -> onPreloadError?.invoke(assetId, message) }
+        if (eagerVideo && GaplessAsset.Kind.Video in allow) videoEngine()
         web.onError = { message -> onError?.invoke(message) }
         web.onPreloadError = { assetId, message -> onPreloadError?.invoke(assetId, message) }
         image.onError = { assetId, message -> onPreloadError?.invoke(assetId, message) }
         image.onPlaybackError = { message -> onError?.invoke(message) }
-        video.onStartedCallback = { playbackId, startedAt -> onShown?.invoke(playbackId, startedAt) }
-        video.onCompletedCallback = { playbackId -> onCompleted?.invoke(playbackId) }
         image.onCompleted = { playbackId -> onCompleted?.invoke(playbackId) }
-        image.onShown = { playbackId -> onShown?.invoke(playbackId, null) }
-        web.onShown = { playbackId -> onShown?.invoke(playbackId, null) }
+        image.onShown = { playbackId ->
+            onShown?.invoke(playbackId, null)
+            onReplacementShown()
+        }
+        web.onShown = { playbackId ->
+            onShown?.invoke(playbackId, null)
+            onReplacementShown()
+        }
 
         commandJob = scope.launch {
             commands.collect { command -> dispatch(command) }
         }
+    }
+
+    private fun videoEngine(): DualVideoStateMachine =
+        video ?: newVideoEngine().also { v ->
+            v.onErrorCallback = { message -> onError?.invoke(message) }
+            v.onPreloadErrorCallback = { assetId, message -> onPreloadError?.invoke(assetId, message) }
+            v.onStartedCallback = { playbackId, startedAt ->
+                onShown?.invoke(playbackId, startedAt)
+                // The clip's picture is on its surface; give the window a couple of frames to
+                // show it before the image or page that covers it goes.
+                if (cover != ActiveContent.NONE) coverHandler.postDelayed(::uncover, UNCOVER_DELAY_MS)
+            }
+            v.onCompletedCallback = { playbackId -> onCompleted?.invoke(playbackId) }
+            video = v
+        }
+
+    private fun newVideoEngine() =
+        DualVideoStateMachine(context, videoConfig, decoderBudget, surfaceView)
+
+    /** Why this layer won't take [item], or null when it will. */
+    private fun refusal(item: PlaybackItem): String? {
+        val kind = when (item) {
+            is PlaybackItem.Video -> GaplessAsset.Kind.Video
+            is PlaybackItem.Image -> GaplessAsset.Kind.Image
+            is PlaybackItem.Web -> GaplessAsset.Kind.Web
+        }
+        return if (kind in allow) null else "${kind.name} assets are not allowed in this layer"
     }
 
     /**
@@ -148,24 +242,34 @@ internal class PlayerOrchestrator(
 
     private fun prepare(item: PlaybackItem) {
         if (preparedPlaybackId == item.playbackId) return
+        if (cover != ActiveContent.NONE) {
+            heldPrepare = item
+            return
+        }
+        refusal(item)?.let { message ->
+            // Nothing is loaded and what is on screen stays.
+            Log.w(TAG, "${item.assetId}: $message")
+            onPreloadError?.invoke(item.assetId, message)
+            return
+        }
         preparedPlaybackId = item.playbackId
 
         when (item) {
             is PlaybackItem.Video -> {
                 if (activeContent != ActiveContent.IMAGE) image.clear()
                 if (activeContent != ActiveContent.WEB) web.clear()
-                video.prepare(item)
+                videoEngine().prepare(item)
                 lastPreparedContent = ActiveContent.VIDEO
             }
             is PlaybackItem.Image -> {
                 if (activeContent != ActiveContent.WEB) web.clear()
-                if (activeContent != ActiveContent.VIDEO) video.clear()
+                if (activeContent != ActiveContent.VIDEO) video?.clear()
                 image.prepare(item)
                 lastPreparedContent = ActiveContent.IMAGE
             }
             is PlaybackItem.Web -> {
                 if (activeContent != ActiveContent.IMAGE) image.clear()
-                if (activeContent != ActiveContent.VIDEO) video.clear()
+                if (activeContent != ActiveContent.VIDEO) video?.clear()
                 web.prepare(item)
                 lastPreparedContent = ActiveContent.WEB
             }
@@ -173,14 +277,22 @@ internal class PlayerOrchestrator(
     }
 
     private fun play(item: PlaybackItem) {
+        refusal(item)?.let { message ->
+            Log.w(TAG, "${item.assetId}: $message")
+            onError?.invoke(message)
+            return
+        }
         if (preparedPlaybackId == item.playbackId) preparedPlaybackId = null
 
+        uncover()
+        endVideoHold()
         val previous = activeContent
 
         when (item) {
             is PlaybackItem.Video -> {
-                if (!video.isNextReady) reportMissed(item)
-                video.play(item)
+                val engine = videoEngine()
+                if (!engine.isNextReady) reportMissed(item)
+                engine.play(item)
                 activeContent = ActiveContent.VIDEO
             }
             is PlaybackItem.Image -> {
@@ -195,22 +307,35 @@ internal class PlayerOrchestrator(
             }
         }
 
-        if (previous != activeContent) cleanup(previous)
+        if (previous == activeContent) return
+        if (surfaceView && activeContent == ActiveContent.VIDEO && previous != ActiveContent.NONE) {
+            cover = previous
+            coverHandler.postDelayed(::uncover, UNCOVER_TIMEOUT_MS)
+        } else {
+            if (surfaceView && previous == ActiveContent.VIDEO) {
+                videoHold = true
+                holdHandler.postDelayed(::endVideoHold, HOLD_TIMEOUT_MS)
+            }
+            cleanup(previous)
+        }
     }
 
     /** Ends whatever is playing or staged: the video and its sound, a page and its refresh, an image. */
     private fun stop() {
+        heldPrepare = null
+        uncover()
+        endVideoHold()
         preparedPlaybackId = null
         lastPreparedContent = ActiveContent.NONE
         activeContent = ActiveContent.NONE
-        video.clear()
+        video?.clear()
         image.clear()
         web.clear()
     }
 
     private fun cleanup(content: ActiveContent) {
         when (content) {
-            ActiveContent.VIDEO -> video.clear()
+            ActiveContent.VIDEO -> video?.retire()
             ActiveContent.IMAGE -> image.clear()
             ActiveContent.WEB   -> web.clear()
             ActiveContent.NONE  -> Unit
@@ -224,12 +349,19 @@ internal class PlayerOrchestrator(
     fun release() {
         // Stop consuming the controller's commands; a replacement orchestrator takes over.
         commandJob.cancel()
-        video.release()
+        coverHandler.removeCallbacksAndMessages(null)
+        holdHandler.removeCallbacksAndMessages(null)
+        video?.release()
         web.release()
         image.clear()
     }
 
     private companion object {
         const val TAG = "GaplessPlayer"
+        const val UNCOVER_DELAY_MS = 400L
+        const val UNCOVER_TIMEOUT_MS = 1_500L
+        const val HOLD_AFTER_SHOWN_MS = 100L
+        // Shorter than the engine keeps a retired clip's picture, so the hold never shows it stopped.
+        const val HOLD_TIMEOUT_MS = 400L
     }
 }

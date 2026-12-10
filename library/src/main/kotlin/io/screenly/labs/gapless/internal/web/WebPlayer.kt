@@ -10,11 +10,13 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import io.screenly.labs.gapless.internal.ContentSize
 import io.screenly.labs.gapless.internal.Framing
 import io.screenly.labs.gapless.internal.fittedByScaling
+import io.screenly.labs.gapless.internal.placed
 
 /**
  * The two web slots. A slot is null until its WebView is first needed, and stays null if WebView
@@ -39,7 +41,9 @@ internal fun WebPlayer(
     state: WebPlayerState,
     modifier: Modifier = Modifier
 ) {
-    Box(modifier = modifier.background(Color.Black)) {
+    // No background of its own: each slot paints its page's colour inside its placement, and
+    // the rest stays see-through for the layers below.
+    Box(modifier = modifier) {
         WebSlot(view = state.webViewA, layout = state.layoutA, isActive = state.activeSlot == 0)
         WebSlot(view = state.webViewB, layout = state.layoutB, isActive = state.activeSlot == 1)
     }
@@ -53,8 +57,13 @@ private fun WebSlot(view: WebView?, layout: WebLayout, isActive: Boolean) {
     key(view) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
                 .zIndex(if (isActive) 1f else 0f)
+                .placed(layout.framing.placement)
+                // The hidden slot is see-through, so it isn't drawn at all. Drawn under the page on
+                // screen it would cost a second WebView composite on every frame, which on a TV chip
+                // makes video in another layer stutter, and placed elsewhere it would cover the
+                // layers below. Its page still loads and renders, ready for its cut.
+                .graphicsLayer { alpha = if (isActive) 1f else 0f }
                 .background(Color(layout.framing.backgroundColor))
                 .clipToBounds()
         ) {

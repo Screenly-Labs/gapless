@@ -5,7 +5,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.SurfaceView
 import android.view.TextureView
+import android.view.View
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,6 +25,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.screenly.labs.gapless.GaplessVideoConfig
 import io.screenly.labs.gapless.internal.ContentSize
@@ -56,11 +59,16 @@ import java.util.concurrent.atomic.AtomicReferenceArray
 internal class DualVideoStateMachine(
     private val context: Context,
     private val config: GaplessVideoConfig = GaplessVideoConfig(),
+    /** The decoders this engine shares with the other zones on screen; null to use its own two. */
+    private val decoderBudget: DecoderBudget? = null,
+    /** Draw on SurfaceViews, not TextureViews. See [GaplessVideoConfig.surfaceView]. */
+    private val surfaceView: Boolean = false,
     /**
      * Creates each slot's player; tests substitute a scripted one. The last argument gives the
-     * headers to send with every request the player makes, read as each request is opened.
+     * headers to send with every request the player makes, read as each request is opened, and
+     * the looper is the one the player does its playback work on.
      */
-    private val createExoPlayer: (Context, GaplessVideoConfig, () -> Map<String, String>) -> ExoPlayer = ::defaultExoPlayer,
+    private val createExoPlayer: (Context, GaplessVideoConfig, () -> Map<String, String>, Looper) -> ExoPlayer = ::defaultExoPlayer,
 ) {
 
     /** Per slot: the request headers of the clip loaded there. Read on the loading threads. */
@@ -68,17 +76,77 @@ internal class DualVideoStateMachine(
 
     private val handler = Handler(Looper.getMainLooper())
 
-    private val textureViews = arrayOf(
-        TextureView(context).apply { isOpaque = true },
-        TextureView(context).apply { isOpaque = true },
-    )
+    // Each slot has its own TextureView. On SurfaceViews the two slots take turns on one view,
+    // which never moves or hides at a cut between videos: two stacked surfaces, or one that is
+    // moved, can show black while the window catches up.
+    private val views: Array<View> = if (surfaceView) {
+        SurfaceView(context).let { arrayOf<View>(it, it) }
+    } else {
+        arrayOf(TextureView(context).apply { isOpaque = true }, TextureView(context).apply { isOpaque = true })
+    }
+
+    // The slot whose player draws on the shared SurfaceView, or -1 before the first clip plays.
+    private var surfaceOwner = -1
+
+    private fun ExoPlayer.attach(slot: Int) {
+        when (val view = views[slot]) {
+            is SurfaceView -> if (slot == surfaceOwner) setVideoSurfaceView(view)
+            is TextureView -> setVideoTextureView(view)
+        }
+    }
+
+    /**
+     * Hands the shared SurfaceView to [slot]. A surface takes one decoder at a time, so the slot
+     * that had it lets go first; its last frame stays up until the new decoder draws.
+     */
+    private fun giveSurface(slot: Int): Boolean {
+        val view = views[slot] as? SurfaceView ?: return false
+        if (surfaceOwner == slot) return false
+        if (surfaceOwner >= 0) players[surfaceOwner].clearVideoSurfaceView(view)
+        surfaceOwner = slot
+        val p = players[slot]
+        p.setVideoSurfaceView(view)
+        // A staged clip has already decoded its first frames into buffers of the surface it had
+        // while it waited. Some decoders can't show those on the new one and drop them silently,
+        // a third of a second of video on the test TV. A seek makes the decoder start over, on
+        // buffers of this surface. A seek to where the player already is does nothing, so it goes
+        // a millisecond on and straight back; staying there would skip the clip's first frame.
+        // A live stream is left alone: it can't seek, and Media3's RTSP client crashes the process
+        // on two seeks in a row. It shows its next frames once the decoder has caught up.
+        val seekable = p.isCurrentMediaItemSeekable && !p.isCurrentMediaItemLive &&
+            items[slot]?.let(::isRtsp) != true
+        if (seekable && (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING)) {
+            val position = p.currentPosition
+            p.seekTo(position + 1)
+            p.seekTo(position)
+            return true
+        }
+        return false
+    }
+
+    // Per slot: the clip's start is reported from the first frame it releases once it is ready,
+    // not from the frames before that. After a hard cut those are shown while the clip is still
+    // buffering, up to half a second before it runs. After the surface handover the decoder is
+    // starting over, and they were decoded for the surface it had before and may never be shown.
+    private val startWhenReady = booleanArrayOf(false, false)
+
+    // Per slot: an exception on its playback thread is waiting to be handled on the main thread.
+    private val crashPending = arrayOf(AtomicBoolean(false), AtomicBoolean(false))
+
+    // Each player works on a thread of ours, where an exception that escapes Media3 is caught.
+    private val playbackThreads = Array(2) { slot ->
+        PlaybackThread("GaplessPlayback-$slot") { error ->
+            if (crashPending[slot].compareAndSet(false, true)) handler.post { onPlaybackThreadCrash(slot, error) }
+        }
+    }
 
     private val players = arrayOf(buildPlayer(0), buildPlayer(1))
 
     var renderState by mutableStateOf(
         DualVideoPlayerState(
-            textureViewA = textureViews[0],
-            textureViewB = textureViews[1],
+            viewA = views[0],
+            viewB = views[1],
+            surfaceView = surfaceView,
             activeSlot = 0,
         )
     )
@@ -98,6 +166,9 @@ internal class DualVideoStateMachine(
 
     /** Slots holding an item whose decoder is opened only at the cut (hard-cut mode). */
     private val deferred = BooleanArray(2)
+
+    /** Per slot: the decoder it holds from [decoderBudget], when there is one. */
+    private val leases = arrayOfNulls<DecoderBudget.Lease>(2)
 
     // Written on the main thread, read by the controller's readiness check.
     @Volatile private var readyA = false
@@ -137,7 +208,6 @@ internal class DualVideoStateMachine(
 
     private var released = false
 
-    // Stall watchdog state for the current slot.
     private var watchedSlot = -1
     private var watchedGeneration = -1L
     private var lastPosition = C.TIME_UNSET
@@ -177,7 +247,7 @@ internal class DualVideoStateMachine(
     }
 
     init {
-        players.forEachIndexed { slot, p -> p.setVideoTextureView(textureViews[slot]) }
+        players.forEachIndexed { slot, p -> p.attach(slot) }
     }
 
     private fun startWatchdog() {
@@ -266,6 +336,7 @@ internal class DualVideoStateMachine(
         retryCount[slot] = 0
         items[slot] = item
         deferred[slot] = false
+        releaseDecoder(slot)
         setReady(slot, false)
         // During a hard cut the inactive slot is still the one on screen; leave its layout alone.
         if (!isFrozen(slot)) {
@@ -277,8 +348,8 @@ internal class DualVideoStateMachine(
         val p = players[slot]
         p.volume = 0f
         p.setPlaybackSpeed(1f)
-        p.setAudioEnabled(item.volume > 0f)
-        p.setMediaItem(buildMediaItem(item))
+        setTracksOff(slot, false)
+        p.setMedia(item)
         p.playWhenReady = false
 
         if (singleDecoderMode && slot != currentSlot && items[currentSlot] != null) {
@@ -286,24 +357,99 @@ internal class DualVideoStateMachine(
             // held up; play() opens the decoder once the outgoing clip has let go of its own.
             deferred[slot] = true
             setReady(slot, true)
+            openAhead(slot)
+            return
+        }
+        // With nothing playing here this clip is the one about to be on screen, so it counts as
+        // playing and always gets a decoder. A clip staged behind another gets one only if spare.
+        if (!acquireDecoder(slot, playing = slot == currentSlot || items[currentSlot] == null)) {
+            deferred[slot] = true
+            setReady(slot, true)
+            openAhead(slot)
             return
         }
         p.prepare()
     }
 
+    /**
+     * Takes a decoder for [slot] from the shared budget. Always true without a budget, and for a
+     * [playing] clip. False for a staged clip when no decoder is spare: it is then parked and cut
+     * to hard, as on a device that can't open a second decoder.
+     */
+    private fun acquireDecoder(slot: Int, playing: Boolean): Boolean {
+        val budget = decoderBudget ?: return true
+        leases[slot]?.let {
+            if (playing) budget.promote(it)
+            return true
+        }
+        leases[slot] = budget.acquire(playing) { onDecoderRevoked(slot) } ?: return false
+        return true
+    }
+
+    private fun releaseDecoder(slot: Int) {
+        val lease = leases[slot] ?: return
+        leases[slot] = null
+        decoderBudget?.release(lease)
+    }
+
+    /** Another player's clip on screen needed the decoder [slot]'s staged clip was holding. */
+    private fun onDecoderRevoked(slot: Int) {
+        leases[slot] = null
+        if (items[slot] == null) return
+        Log.w(TAG, "Slot $slot (${items[slot]?.assetId}): decoder given to another zone; its cut will be a hard cut")
+        park(slot)
+    }
+
+    /**
+     * Parks [slot]'s staged clip without a decoder; play() opens it at the cut. The player keeps
+     * its media item for that later prepare(). Bumping the generation drops any retry still queued
+     * for it, which would reopen a decoder.
+     */
+    /**
+     * Opens a parked clip's source with every track switched off: the file or stream is opened and
+     * its header read, but no decoder is. The cut then only has to open the decoder.
+     */
+    private fun openAhead(slot: Int) {
+        setTracksOff(slot, true)
+        players[slot].prepare()
+    }
+
+    /** Audio stays off for a muted clip, whose audio track is never decoded. */
+    private fun setTracksOff(slot: Int, off: Boolean) {
+        val p = players[slot]
+        val muted = (items[slot]?.volume ?: 0f) <= 0f
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, off)
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, off || muted)
+            .build()
+    }
+
+    private fun park(slot: Int) {
+        players[slot].stop()
+        slotGeneration[slot]++
+        retryCount[slot] = 0
+        deferred[slot] = true
+        releaseDecoder(slot)
+        setReady(slot, true)
+    }
+
     fun play(item: PlaybackItem.Video) {
+        retired = false
         val target = inactiveSlot
         val old = currentSlot
 
         if (items[target]?.playbackId != item.playbackId) load(target, item)
 
         val p = players[target]
+        // Before the clip starts, so that the first frame released, which reports the start, is
+        // one on the screen. A parked clip gets the surface once the outgoing one has let go.
+        startWhenReady[target] = !deferred[target] && giveSurface(target)
         p.volume = item.volume
         p.playWhenReady = true
         // A staged clip already shows its first frame, paused; it starts once the clock runs,
         // which with audio waits for the audio output. The next frame released marks that.
         awaitingStart = item.playbackId
-        watchFrames[target].set(true)
+        watchFrames[target].set(!startWhenReady[target])
         currentSlot = target
         resetWatchdog()
         startWatchdog()
@@ -317,19 +463,27 @@ internal class DualVideoStateMachine(
             deferred[target] = false
             setReady(target, false)
             clearSlot(old, keepFrame = true)
+            giveSurface(target)
             if (size(target) == null) {
                 setSize(target, item.sizeHint)
                 setFraming(target, item.framing)
             }
             pendingFlip = target
             cutRetryUsed = false
+            acquireDecoder(target, playing = true)
+            // The decoder shows the clip's first frame while the clip is still buffering, up to
+            // half a second before it runs. The start is the first frame released once it is ready.
+            watchFrames[target].set(false)
+            startWhenReady[target] = true
+            setTracksOff(target, false)
             p.prepare()
             return
         }
 
+        acquireDecoder(target, playing = true) // the staged clip's decoder can't be taken any more
         pendingFlip = -1
         renderState = renderState.copy(activeSlot = target)
-        clearSlot(old, keepFrame = false)
+        releaseSlot(old)
     }
 
     /** [slot]'s player reached the end of its media. */
@@ -377,8 +531,10 @@ internal class DualVideoStateMachine(
         items[slot] = null
         requestHeaders.set(slot, emptyMap())
         deferred[slot] = false
+        releaseDecoder(slot)
         retryCount[slot] = 0
         watchFrames[slot].set(false)
+        startWhenReady[slot] = false
         if (pendingFlip == slot) pendingFlip = -1
         if (timelineSlot == slot) stopTimeline()
         val p = players[slot]
@@ -472,14 +628,8 @@ internal class DualVideoStateMachine(
                 Log.w(TAG, "Playing clip lost its decoder; next cut is a hard cut")
             }
         }
-        // Park the staged clip without a decoder; play() opens it at the cut. Its player is idle
-        // after the error (or is stopped here), and keeps its media item for that later prepare().
-        // Bumping the generation drops any retry still queued for it, which would reopen a decoder.
-        players[staged].stop()
-        slotGeneration[staged]++
-        retryCount[staged] = 0
-        deferred[staged] = true
-        setReady(staged, true)
+        // Its player is idle after the error, or is stopped here.
+        park(staged)
         // If the clip on screen was the one that lost out, it can have the decoder back now.
         if (failedSlot == currentSlot) scheduleRetry(failedSlot)
         return true
@@ -523,10 +673,10 @@ internal class DualVideoStateMachine(
         old.release()
         val p = buildPlayer(slot)
         players[slot] = p
-        p.setVideoTextureView(textureViews[slot])
+        p.attach(slot)
         p.volume = volume
         p.setAudioEnabled(item.volume > 0f)
-        p.setMediaItem(buildMediaItem(item), position)
+        p.setMedia(item, position)
         p.playWhenReady = playWhenReady
         p.prepare()
     }
@@ -555,6 +705,27 @@ internal class DualVideoStateMachine(
         } else {
             onPreloadErrorCallback?.invoke(item.assetId, message)
         }
+    }
+
+    /**
+     * Main thread: something in Media3 threw on [slot]'s playback thread, past the player's own
+     * error handling. The player can't be trusted after that, so it is replaced, and the clip it
+     * held fails like one with any other fatal error.
+     */
+    internal fun onPlaybackThreadCrash(slot: Int, error: Throwable) {
+        if (released) return
+        val message = "Media3 threw on the playback thread: $error"
+        Log.e(TAG, "Slot $slot (${items[slot]?.assetId}): $message", error)
+        val broken = players[slot]
+        try {
+            broken.clearVideoSurface()
+            broken.release()
+        } catch (e: Exception) {
+            Log.w(TAG, "Slot $slot: releasing the broken player failed: $e")
+        }
+        crashPending[slot].set(false)
+        players[slot] = buildPlayer(slot).also { it.attach(slot) }
+        fail(slot, message)
     }
 
     private fun onTracksChanged(slot: Int, tracks: Tracks) {
@@ -661,7 +832,56 @@ internal class DualVideoStateMachine(
         }
     }
 
+    /**
+     * Frees [slot] now that its clip is off the screen. A stopped player's SurfaceView goes black
+     * at once, while the window frame that covers it or moves it away is still on its way, so there
+     * the clip is only paused, and stopped once that frame is long out. Loading the slot meanwhile
+     * replaces the clip and nothing is left to stop.
+     */
+    private fun releaseSlot(slot: Int) {
+        if (!surfaceView) {
+            clearSlot(slot, keepFrame = false)
+            return
+        }
+        players[slot].pause()
+        watchFrames[slot].set(false)
+        if (timelineSlot == slot) stopTimeline()
+        // Its decoder stays open a moment longer, but it no longer plays; let others count on it.
+        releaseDecoder(slot)
+        val generation = slotGeneration[slot]
+        handler.postDelayed({
+            if (!released && slotGeneration[slot] == generation && (slot != currentSlot || retired)) {
+                clearSlot(slot, keepFrame = false)
+            }
+        }, SURFACE_HOLD_MS)
+    }
+
+    // Video has left the screen for an image or a page, and its slots are being released.
+    private var retired = false
+
+    /**
+     * Video is no longer what the layer shows: an image or a page took over. Like [clear], but on
+     * SurfaceViews the picture stays until what replaced it has been drawn. See [releaseSlot].
+     */
+    fun retire() {
+        if (!surfaceView) {
+            clear()
+            return
+        }
+        retired = true
+        pendingFlip = -1
+        awaitingStart = null
+        if (trialPlaybackId != null) endTrial("playback was cleared")
+        reclaimStreak = 0
+        reclaimedSinceCut = false
+        stopWatchdog()
+        resetWatchdog()
+        releaseSlot(0)
+        releaseSlot(1)
+    }
+
     fun clear() {
+        retired = false
         stopTimeline()
         clearSlot(0, keepFrame = false)
         clearSlot(1, keepFrame = false)
@@ -681,14 +901,29 @@ internal class DualVideoStateMachine(
         handler.removeCallbacksAndMessages(null)
         clear()
         players.forEach {
-            it.setVideoTextureView(null)
+            it.clearVideoSurface()
             it.release()
         }
+        playbackThreads.forEach { it.quit() }
     }
 
     @Composable
-    fun Content(modifier: Modifier) {
-        DualVideoPlayer(state = renderState, modifier = modifier)
+    fun Content(modifier: Modifier, visible: Boolean) {
+        DualVideoPlayer(state = renderState, modifier = modifier, visible = visible)
+    }
+
+    /**
+     * Gives the player [item] to load. An RTSP stream asked for over TCP needs a source of its
+     * own: the player's default one tries UDP first and only falls back to TCP after a timeout.
+     */
+    private fun ExoPlayer.setMedia(item: PlaybackItem.Video, position: Long? = null) {
+        val mediaItem = buildMediaItem(item)
+        if (item.rtspOverTcp && isRtsp(item)) {
+            val source = RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(mediaItem)
+            if (position == null) setMediaSource(source) else setMediaSource(source, position)
+        } else {
+            if (position == null) setMediaItem(mediaItem) else setMediaItem(mediaItem, position)
+        }
     }
 
     private fun ExoPlayer.setAudioEnabled(enabled: Boolean) {
@@ -700,7 +935,7 @@ internal class DualVideoStateMachine(
     }
 
     private fun buildPlayer(slot: Int): ExoPlayer =
-        createExoPlayer(context, config) { requestHeaders.get(slot) }
+        createExoPlayer(context, config, { requestHeaders.get(slot) }, playbackThreads[slot].looper)
             .apply {
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 repeatMode = Player.REPEAT_MODE_OFF
@@ -712,6 +947,14 @@ internal class DualVideoStateMachine(
                     override fun onRenderedFirstFrame() = onFirstFrame(slot)
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playbackState == Player.STATE_ENDED) onPlaybackEnded(slot)
+                        // A staged clip has no surface to draw a first frame on until its cut.
+                        if (playbackState == Player.STATE_READY && surfaceView && slot != surfaceOwner && !deferred[slot]) {
+                            setReady(slot, true)
+                        }
+                        if (playbackState == Player.STATE_READY && startWhenReady[slot]) {
+                            startWhenReady[slot] = false
+                            if (slot == currentSlot && awaitingStart == items[slot]?.playbackId) watchFrames[slot].set(true)
+                        }
                     }
                     // TextureView stretches frames to its bounds, so the slot has to carry the real ratio.
                     override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -726,6 +969,7 @@ internal class DualVideoStateMachine(
     private companion object {
         const val TAG = "GaplessVideo"
         const val RETRY_DELAY_MS = 1_000L
+        const val SURFACE_HOLD_MS = 500L
         const val CUT_RETRY_DELAY_MS = 150L
         const val RECLAIM_STREAK_FOR_HARD_CUTS = 2
         const val RETRY_FORGET_MS = 30_000L
@@ -741,8 +985,10 @@ private fun defaultExoPlayer(
     context: Context,
     config: GaplessVideoConfig,
     requestHeaders: () -> Map<String, String>,
+    playbackLooper: Looper,
 ): ExoPlayer =
     ExoPlayer.Builder(context)
+        .setPlaybackLooper(playbackLooper)
         // Every request the player makes, a progressive file or an HLS or DASH manifest, segment
         // or key, carries the headers of the clip it is loading. Local files ignore them.
         .setMediaSourceFactory(

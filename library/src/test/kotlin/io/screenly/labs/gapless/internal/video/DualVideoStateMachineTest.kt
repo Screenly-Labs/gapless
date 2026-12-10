@@ -6,12 +6,15 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.test.core.app.ApplicationProvider
 import io.screenly.labs.gapless.GaplessClock
@@ -51,8 +54,20 @@ class DualVideoStateMachineTest {
     private val completions = mutableListOf<java.util.UUID>()
     private lateinit var engine: DualVideoStateMachine
 
-    private fun start(config: GaplessVideoConfig = GaplessVideoConfig()) {
-        engine = DualVideoStateMachine(ApplicationProvider.getApplicationContext(), config) { _, _, headers ->
+    private val otherEngines = mutableListOf<DualVideoStateMachine>()
+
+    /** Another player on the same screen, with scripted players of its own in [fakes]. */
+    private fun anotherEngine(budget: DecoderBudget): DualVideoStateMachine =
+        DualVideoStateMachine(ApplicationProvider.getApplicationContext(), GaplessVideoConfig(), budget) { _, _, headers, _ ->
+            FakePlayer().also { it.requestHeaders = headers; fakes += it }.mock
+        }.also { otherEngines += it }
+
+    private fun start(
+        config: GaplessVideoConfig = GaplessVideoConfig(),
+        budget: DecoderBudget? = null,
+        surfaceView: Boolean = false,
+    ) {
+        engine = DualVideoStateMachine(ApplicationProvider.getApplicationContext(), config, budget, surfaceView) { _, _, headers, _ ->
             FakePlayer().also { it.requestHeaders = headers; fakes += it }.mock
         }
         engine.onErrorCallback = { errors += it }
@@ -64,6 +79,7 @@ class DualVideoStateMachineTest {
     @After
     fun tearDown() {
         if (::engine.isInitialized) engine.release()
+        otherEngines.forEach { it.release() }
     }
 
     // --- Retries and classification ---
@@ -128,6 +144,168 @@ class DualVideoStateMachineTest {
 
         rebuilt.error(PlaybackException.ERROR_CODE_DECODING_FAILED)
         assertEquals(listOf("b"), preloadErrors)
+    }
+
+    // --- A decoder budget shared between players ---
+
+    @Test
+    fun `with a decoder spare, the next clip is staged with one and cut to seamlessly`() {
+        val budget = DecoderBudget(2)
+        start(budget = budget)
+        val a = video("a")
+        playFirst(a)
+        assertEquals(1, budget.inUse)
+
+        val b = video("b")
+        engine.prepare(b)
+        assertEquals(1, playerOf(b).preparesSinceMedia)
+        assertEquals(2, budget.inUse)
+
+        val shown = engine.renderState.activeSlot
+        playerOf(b).firstFrame()
+        engine.play(b)
+        assertEquals(1 - shown, engine.renderState.activeSlot)
+        assertEquals("the outgoing clip gave its decoder back", 1, budget.inUse)
+    }
+
+    @Test
+    fun `with no decoder spare, the next clip is parked and cut to hard`() {
+        val budget = DecoderBudget(1)
+        start(budget = budget)
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+        assertEquals("the next clip opens no decoder", 0, pb.preparesSinceMedia)
+        assertTrue("it reports ready so the cut isn't held up", engine.isNextReady)
+        assertEquals(1, budget.inUse)
+        assertEquals("its source is opened ahead of the cut", 1, pb.opensAhead)
+        assertTrue("with no track to decode", pb.videoOff && pb.audioOff)
+
+        val shown = engine.renderState.activeSlot
+        engine.play(b)
+        assertNull("the outgoing clip gives up its decoder", pa.uri)
+        assertEquals(1, pb.preparesSinceMedia)
+        assertFalse("its video track is on for the cut", pb.videoOff)
+        assertEquals("the old frame stays up until the new clip draws", shown, engine.renderState.activeSlot)
+        assertEquals(1, budget.inUse)
+
+        pb.firstFrame()
+        assertEquals(1 - shown, engine.renderState.activeSlot)
+    }
+
+    @Test
+    fun `a second zone's first clip takes the decoder a staged clip was holding`() {
+        val budget = DecoderBudget(2)
+        start(budget = budget)
+        val a = video("a")
+        playFirst(a)
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+        val stops = pb.stops
+        assertEquals(2, budget.inUse)
+
+        val right = anotherEngine(budget)
+        val x = video("x")
+        right.prepare(x)
+
+        assertEquals("the staged clip lets go of its decoder", stops + 1, pb.stops)
+        assertTrue("and is cut to hard instead", engine.isNextReady)
+        assertEquals("the second player's clip opens its decoder", 1, playerOf(x).preparesSinceMedia)
+        assertEquals(2, budget.inUse)
+
+        val shown = engine.renderState.activeSlot
+        val prepares = pb.prepares
+        engine.play(b)
+        assertEquals(prepares + 1, pb.prepares)
+        assertEquals(shown, engine.renderState.activeSlot)
+        pb.firstFrame()
+        assertEquals(1 - shown, engine.renderState.activeSlot)
+        assertEquals(2, budget.inUse)
+    }
+
+    @Test
+    fun `two zones on a budget of two both cut hard, and neither takes the other's playing decoder`() {
+        val budget = DecoderBudget(2)
+        start(budget = budget)
+        val right = anotherEngine(budget)
+        val a = video("a")
+        playFirst(a)
+        val x = video("x")
+        right.prepare(x)
+        playerOf(x).firstFrame()
+        right.play(x)
+        val pa = playerOf(a)
+        val px = playerOf(x)
+        val stopsA = pa.stops
+        val stopsX = px.stops
+
+        val b = video("b")
+        engine.prepare(b)
+        val y = video("y")
+        right.prepare(y)
+
+        assertEquals(0, playerOf(b).preparesSinceMedia)
+        assertEquals(0, playerOf(y).preparesSinceMedia)
+        assertEquals("the clips on screen keep playing", stopsA to stopsX, pa.stops to px.stops)
+        assertEquals(2, budget.inUse)
+    }
+
+    @Test
+    fun `a zone goes back to seamless cuts once a decoder is spare again`() {
+        val budget = DecoderBudget(2)
+        start(budget = budget)
+        val right = anotherEngine(budget)
+        playFirst(video("a"))
+        val x = video("x")
+        right.prepare(x)
+        playerOf(x).firstFrame()
+        right.play(x)
+
+        val b = video("b")
+        engine.prepare(b)
+        assertEquals(0, playerOf(b).preparesSinceMedia)
+
+        right.clear() // the other zone stops showing video
+        assertEquals(1, budget.inUse)
+        val c = video("c")
+        engine.prepare(c)
+        assertEquals("staged with a decoder of its own", 1, playerOf(c).preparesSinceMedia)
+    }
+
+    @Test
+    fun `more zones than decoders still all get one for the clip on screen`() {
+        val budget = DecoderBudget(1)
+        start(budget = budget)
+        val right = anotherEngine(budget)
+        playFirst(video("a"))
+        val x = video("x")
+        right.prepare(x)
+
+        assertEquals(1, playerOf(x).preparesSinceMedia)
+        assertEquals(2, budget.inUse)
+    }
+
+    @Test
+    fun `a released zone gives its decoders back`() {
+        val budget = DecoderBudget(3)
+        start(budget = budget)
+        val right = anotherEngine(budget)
+        playFirst(video("a"))
+        right.prepare(video("x"))
+        assertEquals(2, budget.inUse)
+
+        right.release()
+        assertEquals(1, budget.inUse)
+    }
+
+    @Test
+    fun `a budget needs at least one decoder`() {
+        assertTrue(runCatching { DecoderBudget(0) }.exceptionOrNull() is IllegalArgumentException)
     }
 
     // --- Hard cuts ---
@@ -796,6 +974,150 @@ class DualVideoStateMachineTest {
         assertTrue("speed ${rebuilt.speed}", rebuilt.speed > 1f)
     }
 
+    // --- SurfaceView mode: one surface that the two players take turns on ---
+
+    @Test
+    fun `on SurfaceViews a staged clip has no surface and is ready once it has buffered`() {
+        start(surfaceView = true)
+        val a = video("a")
+        engine.prepare(a)
+        val pa = playerOf(a)
+
+        assertFalse(pa.hasSurface)
+        assertFalse(engine.isNextReady)
+        pa.ready()
+        assertTrue(engine.isNextReady)
+    }
+
+    @Test
+    fun `on SurfaceViews the cut hands the surface over and stops the old clip afterwards`() {
+        start(surfaceView = true)
+        val a = video("a")
+        val b = video("b")
+        engine.prepare(a)
+        val pa = playerOf(a)
+        pa.ready()
+        engine.play(a)
+        assertTrue(pa.hasSurface)
+
+        engine.prepare(b)
+        val pb = playerOf(b)
+        pb.ready()
+        assertFalse("staged behind a playing clip", pb.hasSurface)
+        val stops = pa.stops
+
+        engine.play(b)
+
+        assertFalse(pa.hasSurface)
+        assertTrue(pb.hasSurface)
+        assertEquals("its last frame stays while the new clip takes the surface", stops, pa.stops)
+        idle(510)
+        assertEquals(stops + 1, pa.stops)
+    }
+
+    @Test
+    fun `an exception on the staged clip's playback thread replaces its player and fails the clip`() {
+        start()
+        val a = video("a")
+        playFirst(a)
+        val b = video("b")
+        engine.prepare(b)
+        val broken = playerOf(b)
+        val players = fakes.size
+
+        engine.onPlaybackThreadCrash(engine.renderState.activeSlot.let { 1 - it }, NullPointerException("rtsp"))
+
+        assertTrue("the broken player is released", broken.released)
+        assertEquals("a new one takes its place", players + 1, fakes.size)
+        assertEquals(listOf("b"), preloadErrors)
+        assertTrue("the clip on screen is untouched", errors.isEmpty())
+        assertFalse(playerOf(a).released)
+
+        val c = video("c")
+        engine.prepare(c)
+        assertSame("the next clip loads into the new player", fakes.last(), playerOf(c))
+    }
+
+    @Test
+    fun `an exception on the playing clip's playback thread is reported as a playback error`() {
+        start()
+        val a = video("a")
+        playFirst(a)
+        val broken = playerOf(a)
+
+        engine.onPlaybackThreadCrash(engine.renderState.activeSlot, IllegalStateException("boom"))
+
+        assertTrue(broken.released)
+        assertEquals(1, errors.size)
+        assertTrue(errors.single().contains("boom"))
+    }
+
+    @Test
+    fun `an RTSP stream asked for over TCP gets a source of its own, and nothing else does`() {
+        start()
+        val tcp = PlaybackItem.Video(uri = "rtsp://camera.example/live", rtspOverTcp = true).apply { assetId = "tcp" }
+        engine.prepare(tcp)
+        assertTrue(playerOf(tcp).mediaSource is RtspMediaSource)
+
+        engine.clear()
+        val udp = PlaybackItem.Video(uri = "rtsp://camera.example/other").apply { assetId = "udp" }
+        engine.prepare(udp)
+        assertNull("the default leaves the transport to the player", playerOf(udp).mediaSource)
+
+        engine.clear()
+        val file = PlaybackItem.Video(uri = "https://example.com/file.mp4", rtspOverTcp = true).apply { assetId = "file" }
+        engine.prepare(file)
+        assertNull("the option means nothing for a file", playerOf(file).mediaSource)
+    }
+
+    @Test
+    fun `on SurfaceViews a stream that can't seek is not restarted and starts on its next frame`() {
+        start(surfaceView = true)
+        val a = video("a")
+        engine.prepare(a)
+        val pa = playerOf(a)
+        pa.seekable = false
+        pa.ready()
+
+        engine.play(a)
+
+        assertTrue("a live stream is never seeked", pa.seeks.isEmpty())
+        pa.releaseFrame()
+        idle(0)
+        assertEquals(listOf(a.playbackId), starts.map { it.first })
+    }
+
+    @Test
+    fun `on SurfaceViews a clip is restarted on its new surface and reported once it shows there`() {
+        start(surfaceView = true)
+        val a = video("a")
+        engine.prepare(a)
+        val pa = playerOf(a)
+        pa.ready()
+
+        engine.play(a)
+
+        assertEquals("a seek away and back makes the decoder start over on the surface", listOf(1L, 0L), pa.seeks)
+        pa.releaseFrame()
+        idle(0)
+        assertTrue("that frame was decoded for the surface it had before", starts.isEmpty())
+
+        pa.ready()
+        pa.releaseFrame()
+        idle(0)
+        assertEquals(listOf(a.playbackId), starts.map { it.first })
+    }
+
+    @Test
+    fun `TextureViews are attached from the start and a cut does not seek`() {
+        start()
+        val a = video("a")
+        playFirst(a)
+
+        assertTrue(playerOf(a).seeks.isEmpty())
+        assertFalse(playerOf(a).hasSurface)
+    }
+
     private fun playFirst(item: PlaybackItem.Video) {
         engine.prepare(item)
         playerOf(item).firstFrame()
@@ -831,6 +1153,7 @@ class DualVideoStateMachineTest {
         var preparesSinceMedia = 0
         var stops = 0
         var released = false
+        var hasSurface = false
         var playbackState = Player.STATE_IDLE
         var position = 0L
         var positionReads = 0
@@ -844,21 +1167,35 @@ class DualVideoStateMachineTest {
         private var params: TrackSelectionParameters = TrackSelectionParameters.DEFAULT
 
         val uri: String? get() = mediaItem?.localConfiguration?.uri?.toString()
+        var opensAhead = 0
+        /** Set when the engine built the clip's source itself and didn't leave it to the player. */
+        var mediaSource: MediaSource? = null
+        var seekable = true
+        val videoOff: Boolean get() = C.TRACK_TYPE_VIDEO in params.disabledTrackTypes
+        val audioOff: Boolean get() = C.TRACK_TYPE_AUDIO in params.disabledTrackTypes
 
         init {
             every { mock.addListener(any()) } answers { listener = firstArg() }
             every { mock.setVideoFrameMetadataListener(any()) } answers { frameListener = firstArg() }
+            // With its tracks off a prepare only opens the source; it counts once they are on.
             every { mock.prepare() } answers {
-                prepares++
-                preparesSinceMedia++
-                playbackState = Player.STATE_BUFFERING
+                if (C.TRACK_TYPE_VIDEO in params.disabledTrackTypes) {
+                    opensAhead++
+                } else {
+                    prepares++
+                    preparesSinceMedia++
+                    playbackState = Player.STATE_BUFFERING
+                }
             }
             every { mock.stop() } answers {
                 stops++
                 playbackState = Player.STATE_IDLE
             }
             every { mock.release() } answers { released = true }
+            every { mock.setVideoSurfaceView(any()) } answers { hasSurface = true }
+            every { mock.clearVideoSurfaceView(any()) } answers { hasSurface = false }
             every { mock.playbackState } answers { playbackState }
+            every { mock.isCurrentMediaItemSeekable } answers { seekable }
             every { mock.currentPosition } answers {
                 positionReads++
                 position
@@ -871,11 +1208,17 @@ class DualVideoStateMachineTest {
             every { mock.trackSelectionParameters = any() } answers { params = firstArg() }
             every { mock.setMediaItem(any<MediaItem>()) } answers {
                 mediaItem = firstArg()
+                mediaSource = null
                 preparesSinceMedia = 0
             }
             every { mock.setMediaItem(any<MediaItem>(), any<Long>()) } answers {
                 mediaItem = firstArg()
                 position = secondArg()
+                preparesSinceMedia = 0
+            }
+            every { mock.setMediaSource(any<MediaSource>()) } answers {
+                mediaSource = firstArg()
+                mediaItem = mediaSource?.mediaItem
                 preparesSinceMedia = 0
             }
             every { mock.clearMediaItems() } answers { mediaItem = null }
@@ -890,6 +1233,12 @@ class DualVideoStateMachineTest {
         }
 
         fun firstFrame() = listener.onRenderedFirstFrame()
+
+        /** The player has buffered enough to play. */
+        fun ready() {
+            playbackState = Player.STATE_READY
+            listener.onPlaybackStateChanged(Player.STATE_READY)
+        }
 
         /** The player reaching the end of its media. */
         fun end() {

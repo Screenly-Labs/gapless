@@ -23,7 +23,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import io.screenly.labs.gapless.internal.Framing
 import io.screenly.labs.gapless.internal.PlaybackItem
+import io.screenly.labs.gapless.internal.placedBox
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -113,9 +115,10 @@ internal class ImageStateMachine(
                 val (width, height) = withTimeoutOrNull(MEASURE_WAIT_MS) {
                     containerSize.first { (w, h) -> w > 0 && h > 0 }
                 } ?: containerSize.value
-                val (targetW, targetH) = targetSize(width, height)
+                // The image only fills its placement, so that is the size to decode for.
+                val placed = if (width > 0 && height > 0) placedBox(width, height, item.framing.placement) else null
+                val (targetW, targetH) = targetSize(placed?.get(2) ?: width, placed?.get(3) ?: height)
                 loadImage(item, targetW, targetH)
-                // Decoded and cached: now let the slot show it.
                 withContext(owner) { markLoaded(item) }
             } catch (e: CancellationException) {
                 throw e

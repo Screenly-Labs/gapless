@@ -123,10 +123,12 @@ lifecycleScope.launch {
 | `prepareNext(asset)` | Start buffering the next asset. Call this early — as soon as `Started` fires — so it is ready when `play` is called. |
 | `play(asset)` | Transition to the asset. If already preloading, transitions immediately. If not, prepares it first and plays as soon as the renderer is ready. |
 | `play(asset, startAtMs)` | Experimental. Like `play`, and keeps a video on a timeline while it plays; see [Synced playback](#synced-playback-experimental). |
-| `stop()` | Halt playback: the player goes black and silent, and the current and staged assets are forgotten. `start` resumes. |
+| `stop()` | Halt playback in every layer: the player goes black and silent, and the current and staged assets are forgotten. `start` resumes. |
+| `stop(layer)` | Halt playback in one layer and leave the others playing. |
 | `close()` | Stop and shut the controller down for good. |
 | `events: SharedFlow<GaplessEvent>` | Stream of playback events (collect in a coroutine). |
 | `currentState: StateFlow<GaplessPlaybackState?>` | Currently-playing asset, playback ID, and start timestamp. |
+| `currentState(layer)` | The same for one layer; `currentState` is layer 0. |
 
 ---
 
@@ -148,6 +150,8 @@ GaplessPlayer(
         bufferForPlaybackAfterRebufferMs    = 2_000,
         targetBufferBytes                   = 64 * 1024 * 1024,
         hardCuts                            = true,
+        maxVideoDecoders                    = 2,   // shared by the layers; null (default) is no limit
+        surfaceView                         = true, // off by default; see "Video beside a web page"
     ),
     webConfig    = GaplessWebConfig(           // optional; shown with non-default values
         enableChromeDebugging  = true,         // enable for development builds
@@ -156,8 +160,12 @@ GaplessPlayer(
         userAgent              = null,         // null uses the WebView system default
         configureWebView       = { view -> view.settings.allowFileAccess = true },
     ),
+    layerKinds   = mapOf(1 to setOf(GaplessAsset.Kind.Image)),   // optional; what each layer may play
 )
 ```
+
+`placement`, `layer`, `maxVideoDecoders` and `layerKinds` are explained in
+[Several things on screen at once](#several-things-on-screen-at-once).
 
 When the asset list is empty, the player renders nothing (transparent/black).
 
@@ -209,6 +217,8 @@ uri             = "https://...",        // local path, content://, or remote URL
 fit             = GaplessFit.Contain,   // Contain (default), Cover, Stretch or Original
 backgroundColor = 0xFF000000.toInt(),   // ARGB colour of the bars around content that doesn't fill the player
 requestHeaders  = mapOf("Authorization" to "Bearer ..."), // sent with the asset's requests
+placement       = GaplessPlacement.Full, // the part of the player it fills, as fractions; the default is all of it
+layer           = 0,                    // assets in different layers show at the same time
 ```
 
 The rest belong to one type:
@@ -276,6 +286,22 @@ GaplessPlayer(
 
 The host still drives the transition with `play()`. If a clip reaches its `durationMs` end before then, it holds
 on the last frame and never auto-advances. Leave `durationMs` null for live streams (HLS/DASH/RTSP).
+
+An RTSP stream's video comes over UDP unless the asset says otherwise. That suits a camera on the same network.
+Where UDP doesn't get through, as with a stream on the internet or behind a firewall, the player waits about
+eight seconds before it connects again over TCP, so the stream starts that much later. Ask for TCP from the
+start with `rtspTransport`:
+
+```kotlin
+GaplessAsset.Video(
+    id = "lobby-camera",
+    uri = "rtsp://camera.example/live",
+    rtspTransport = GaplessRtspTransport.Tcp,
+)
+```
+
+A live stream takes a few seconds to connect whatever the transport, so call `prepareNext()` for it well before
+its cut.
 
 **`fit` and `backgroundColor`.** Content rarely has the screen's exact shape. `fit`
 says what to do about it:
@@ -382,15 +408,23 @@ Video failures are retried inside the player before you hear about them:
   open once the old one is released, the clip was the problem: it is reported and seamless cuts resume.
 - On some devices two decoders open but running them together goes wrong in other ways, such as glitches, a
   crashed media service or a hung decoder. For those, `hardCuts = true` makes every video-to-video cut a hard
-  cut from the start: the next clip is not loaded while another plays, and its decoder opens at the cut.
+  cut from the start: while another clip plays, the next clip's file or stream is opened but its decoder is
+  not, and the decoder opens at the cut.
+- Each ExoPlayer does its playback work on a thread the library owns. If something inside Media3 throws
+  there past the player's own error handling, which on ExoPlayer's own thread would end the process, the
+  library catches it, replaces that player and reports the clip as failed. A stream from a misbehaving
+  RTSP server is one way to get there.
+- When several layers play video, set `maxVideoDecoders` so they don't take each other's decoders; see
+  [Several things on screen at once](#several-things-on-screen-at-once).
 
 What still reaches you:
 
 - `PlaybackError` when retries run out or the video can't play on this device at all, including video in a
   format no decoder on the device handles (which ExoPlayer would otherwise play with no picture and no
-  error). A failed video stays frozen on its last frame. An image that decoded during preload but fails to
+  error), and when the clip on screen is the one whose player was replaced after an exception. A failed video stays frozen on its last frame. An image that decoded during preload but fails to
   decode on screen (out of memory, for example) also ends in `PlaybackError`, instead of a silent black screen.
-- `PreloadError` for an asset that failed to load. For web assets this includes a device with no usable
+- `PreloadError` for an asset that failed to load, including a staged clip whose player was replaced after
+  an exception. For web assets this includes a device with no usable
   WebView, and a WebView whose renderer process crashed; the library replaces the crashed WebView instead
   of letting Android kill the app. A page that doesn't paint within 5 seconds gets a quick script check:
   if the renderer doesn't run it either, it has hung, so the library kills it, starts both web slots on a
@@ -399,6 +433,147 @@ What still reaches you:
 
 Native crashes inside a vendor codec, and ANRs, can't be caught in-process. Run the player in its own
 process with a watchdog, as the sample app does, if that matters for your deployment.
+
+### Several things on screen at once
+
+One `GaplessPlayer` and one `GaplessController` cover the whole screen. Each asset says where it goes:
+
+```kotlin
+val main = GaplessPlacement(x = 0f, y = 0f, width = 1f, height = 0.8f)
+val strip = GaplessPlacement(x = 0f, y = 0.8f, width = 1f, height = 0.2f)
+
+controller.start(GaplessAsset.Video(id = "promo", uri = promoUri, placement = main))
+controller.start(GaplessAsset.Web(id = "ticker", uri = tickerUrl, placement = strip, layer = 1))
+```
+
+`placement` is the part of the player the asset fills, in fractions of its width and height. The default is
+the whole player. `fit` and `backgroundColor` apply inside the placement, and nothing is drawn outside it.
+Each asset has its own, so the layout isn't fixed: the next asset can sit somewhere else or be full screen,
+and the cut to it is still one frame.
+
+`layer` is what lets two assets show together. A layer shows one asset at a time and has its own next asset,
+so `prepareNext` and `play` act on the layer of the asset they are given and leave the other layers playing.
+Higher layers are drawn over lower ones. Run one schedule per layer, all on the same controller:
+
+- `events` reports every layer; `event.asset.layer` says which.
+- `currentState(layer)` is what a layer is playing, and `stop(layer)` clears one layer. `stop()` clears all.
+- With a `rotation`, placements turn with the content, so they are always as the viewer sees them.
+
+A layer costs nothing until it is used, and a layer that never plays video never creates video players.
+
+[docs/regions.md](docs/regions.md) is a guide to building a screen out of regions this way: a schedule
+for each region, switching layouts, and what to set when more than one region plays video.
+
+#### Changing the whole layout
+
+Give `prepareNext` and `play` a list, one asset per layer, to change every layer in one cut:
+
+```kotlin
+val next = listOf(
+    GaplessAsset.Video(id = "trailer", uri = trailerUri),                                 // full screen
+    GaplessAsset.Web(id = "ticker", uri = tickerUrl, placement = strip, layer = 1),
+)
+controller.prepareNext(next)
+// ...when it's time
+controller.play(next)
+```
+
+`play(list)` describes the whole screen:
+
+- Every new asset is loaded behind what is showing, and the layers cut together once all of them can be
+  shown. After `readyTimeoutMs` they cut with what is ready, and a late one is reported with `PreloadMissed`.
+- A layer with no asset in the list is cleared at the cut.
+- An asset that is already on screen in its layer and is passed again unchanged keeps playing.
+- An asset with anything changed, its `placement` included, is a new item: it is loaded at its new place
+  and cut to, so a video starts from the beginning and a page is loaded again.
+- An asset that fails to load is reported with `PreloadError` and its layer is left empty.
+
+`play(asset)` changes one layer and `play(list)` changes the layout; mix them freely.
+
+#### Sharing video decoders
+
+Each layer that plays video uses up to two decoders: one for the clip on screen and one for the next clip,
+which is what makes its cuts seamless. Two layers of video would use four, and most TV and signage chips
+have fewer. Left alone, each layer finds that out by failing, and the clip playing in one layer can lose its
+decoder to a clip another layer is staging.
+
+`GaplessVideoConfig(maxVideoDecoders = 3)` gives the player a count to share between its layers:
+
+- The clip on screen in each layer always gets a decoder. If the others are all in use, it takes one from
+  a clip that is only staged, in whichever layer.
+- A next clip gets a decoder only while one is spare. Otherwise its cut is a hard cut: the outgoing clip
+  holds its last frame while the new clip's decoder opens. `prepareNext()` still opens that clip's file or
+  stream ahead of time, so the decoder is all that is left to open. That is decided clip by clip, so a layer goes
+  back to seamless cuts when a decoder is spare again, for example while the other layer shows an image or
+  a web page.
+
+With two layers of video, 2 means hard cuts in both whenever both show video, 3 lets one layer at a time cut
+seamlessly, and 4 is the same as no limit. Pick what the device runs reliably at the resolution you play.
+`MediaCodecInfo.CodecCapabilities.getMaxSupportedInstances()` is a starting point, though many devices
+report more than they manage.
+
+The same limit helps a single layer on a device that opens two decoders but can't keep both running at the
+size you play. A Fire TV Stick 4K reports five 4K decoders, yet with one 4K clip playing and the next 4K
+clip staged, playback stalled for seconds at a time and the device ran short of memory. A 4K clip staged
+behind a Full HD one, or the other way round, was fine. Two ways around it:
+
+- `maxVideoDecoders = 1` makes every video cut a hard cut.
+- Leave the limit alone and don't call `prepareNext()` for a 4K clip while another 4K clip plays. `play()`
+  then loads it at the cut, and the other cuts in the playlist are unaffected.
+
+#### Video beside a web page
+
+Video is drawn through a `TextureView`, in the same window as everything else. Each video frame redraws
+that window, pages included, and the device's GPU scales every frame. That has two costs on TV-class
+hardware:
+
+- A busy page beside a video can make the video stutter. On the test TV, about one video frame in four
+  arrived late next to a page that animates every frame.
+- Video larger than the GPU handles comfortably drops frames. On a Fire TV Stick 4K, a 4K clip through a
+  `TextureView` showed between a quarter and two thirds of its frames, and almost none beside an animated
+  page.
+
+`GaplessVideoConfig(surfaceView = true)` draws video on a `SurfaceView`, which the system composites by
+itself, on most TV chips straight from the decoder to a hardware video plane. On the test TV that brought
+late frames beside the page down to about one in forty, and on the stick the same 4K clip played at its
+full 30 frames a second. Each layer then has one `SurfaceView` that its two players take turns on: the
+next clip is prepared with no surface and takes it over at the cut.
+
+It is off by default because it trades some things away, and how much depends on the device:
+
+- At a cut from one video to the next, the outgoing clip's last frame holds a little longer than with
+  `TextureView` while the incoming decoder takes the surface: about 0.25 s against 0.15 s on the test TV,
+  and 0.15 to 0.35 s against 0.12 to 0.22 s on the stick.
+- Some chips blank their video plane when one decoder hands the surface to another. The test TV does, at
+  about half of its video cuts, which shows as a short black blink. The stick doesn't. A screen recording
+  doesn't show this, because it captures what Android composes and not the video plane, so check cuts by
+  eye on the device you ship on.
+- A hard cut shows black where `TextureView` holds the last frame, for about 0.3 to 0.4 s on both test
+  devices. That is every video cut once the device or `maxVideoDecoders` has no decoder to spare, for
+  example two Full HD video layers on a TV with two decoders.
+- A layout change that gives the video a different size can show the new clip at the old size for about
+  half a second, while the surface is resized.
+- It applies only while `rotation` is `Deg0`; a rotated player keeps using `TextureView`.
+- Video sits beneath everything else the player draws, so two layers of video must not overlap.
+
+Turn it on for 4K video on a device that can't scale it through the GPU, or for a region that plays only
+videos next to a busy page, and when the device's cuts look right with it.
+
+#### Limiting what a layer plays
+
+`layerKinds` on `GaplessPlayer` names the kinds of asset a layer accepts:
+
+```kotlin
+GaplessPlayer(
+    controller = controller,
+    layerKinds = mapOf(1 to setOf(GaplessAsset.Kind.Image, GaplessAsset.Kind.Web)),   // no video in the ticker
+)
+```
+
+An asset of another kind is not loaded. It is reported as a `PreloadError` if it was given to `prepareNext`,
+or a `PlaybackError` if it went to `play` or `start`, with a message such as "Video assets are not allowed in
+this layer", so a schedule that skips failed items moves on by itself. A layer that doesn't allow video never
+creates video players and never takes a decoder from the layers that do.
 
 ### Synced playback (experimental)
 

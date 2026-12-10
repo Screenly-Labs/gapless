@@ -1,6 +1,9 @@
 package io.screenly.labs.gapless.internal
 
 import io.screenly.labs.gapless.GaplessFit
+import io.screenly.labs.gapless.GaplessPlacement
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -52,5 +55,30 @@ class FramingTest {
     @Test
     fun `content of unknown size fills the box whatever the fit`() {
         for (fit in GaplessFit.entries) assertNull(contentBox(1920, 1080, null, fit))
+    }
+
+    @Test
+    fun `a placement covers its share of the player in pixels`() {
+        assertArrayEquals(intArrayOf(0, 0, 1920, 1080), placedBox(1920, 1080, GaplessPlacement.Full))
+        assertArrayEquals(intArrayOf(0, 864, 1920, 216), placedBox(1920, 1080, GaplessPlacement(0f, 0.8f, 1f, 0.2f)))
+        assertArrayEquals(intArrayOf(960, 0, 960, 1080), placedBox(1920, 1080, GaplessPlacement(0.5f, 0f, 0.5f, 1f)))
+    }
+
+    @Test
+    fun `placements that meet as fractions meet in pixels`() {
+        val third = 1f / 3
+        val boxes = (0..2).map { placedBox(1280, 720, GaplessPlacement(x = it * third, width = third)) }
+        assertEquals(0, boxes[0][0])
+        assertEquals(boxes[0][0] + boxes[0][2], boxes[1][0])
+        assertEquals(boxes[1][0] + boxes[1][2], boxes[2][0])
+        assertEquals(1280, boxes[2][0] + boxes[2][2])
+    }
+
+    @Test
+    fun `a placement must be inside the player and not empty`() {
+        assertThrows<IllegalArgumentException> { GaplessPlacement(width = 0f) }
+        assertThrows<IllegalArgumentException> { GaplessPlacement(x = -0.1f) }
+        assertThrows<IllegalArgumentException> { GaplessPlacement(x = 0.6f, width = 0.5f) }
+        assertThrows<IllegalArgumentException> { GaplessPlacement(y = 0.9f, height = 0.2f) }
     }
 }

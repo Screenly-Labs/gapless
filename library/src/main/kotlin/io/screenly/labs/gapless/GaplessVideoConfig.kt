@@ -25,11 +25,31 @@ package io.screenly.labs.gapless
  * Zero or negative uses Media3's own limit of up to about 144 MB per player.
  * @param hardCuts Never load the next clip while another one plays: every cut from one video to
  * another is a hard cut, where the outgoing clip holds its last frame while the next clip's decoder
- * opens. [GaplessController.prepareNext] still accepts a video, but opens nothing until the cut.
+ * opens. [GaplessController.prepareNext] still accepts a video and opens its file or stream, so the
+ * cut only has to open the decoder.
  * Off by default. The player already switches to hard cuts on its own when a second decoder fails to
  * open; turn this on for devices where running two decoders at once doesn't fail but goes wrong
  * another way, such as glitches, a crashed media service or a hung decoder. Cuts to images and web
  * pages are unaffected, as is the first clip given to [GaplessController.start].
+ * @param maxVideoDecoders The most video decoders the player uses at once, across all its layers,
+ * or null for no limit. Each layer that plays video uses up to two: one for the clip on screen and
+ * one for the next clip, which is what makes its cuts seamless. Two layers of video would use four,
+ * and most TV and signage chips have fewer; without a limit each layer finds that out by failing,
+ * and a clip playing in one layer can lose its decoder to a clip another layer is staging. With a
+ * limit, the clip on screen in each layer always gets a decoder, taking one from a clip that is
+ * only staged if none is spare, and a next clip gets one only while one is spare. Without one its
+ * cut is a hard cut, decided clip by clip. Set it to what the device runs reliably at the
+ * resolution you play.
+ * @param surfaceView Off by default. Draw video on a `SurfaceView`, which the system composites by
+ * itself, so that a web page or anything else redrawn in the player can't hold video frames back.
+ * On TV chips a busy page beside a `TextureView` video, the default, can make the video stutter.
+ * A layer's two players then take turns on one `SurfaceView`. A cut between videos shows no black,
+ * but the outgoing clip's last frame holds a little longer than with `TextureView`. A hard cut shows black
+ * where `TextureView` holds the last frame, which is every video cut when [maxVideoDecoders] or
+ * the device leaves no spare decoder. It only applies while the player's rotation is [GaplessRotation.Deg0]: a
+ * `SurfaceView` can't be turned, so a rotated player keeps using `TextureView`. Video then sits
+ * beneath everything else the player draws: an image or page in a higher layer still covers it,
+ * but two layers of video must not overlap.
  */
 public data class GaplessVideoConfig(
     val enableDecoderFallback: Boolean = false,
@@ -40,4 +60,10 @@ public data class GaplessVideoConfig(
     val stallTimeoutMs: Long = 15_000,
     val targetBufferBytes: Int = 32 * 1024 * 1024,
     val hardCuts: Boolean = false,
-)
+    val maxVideoDecoders: Int? = null,
+    val surfaceView: Boolean = false,
+) {
+    init {
+        require(maxVideoDecoders == null || maxVideoDecoders >= 1) { "maxVideoDecoders must be at least 1, was $maxVideoDecoders" }
+    }
+}

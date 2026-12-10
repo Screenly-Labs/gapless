@@ -6,12 +6,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import io.screenly.labs.gapless.GaplessFit
+import io.screenly.labs.gapless.GaplessPlacement
 import kotlin.math.roundToInt
 
-/** How an asset is fitted to the player, and the colour around it. */
+/** Where an asset sits on the player, how it is fitted to that area, and the colour around it. */
 internal data class Framing(
     val fit: GaplessFit = GaplessFit.Contain,
     val backgroundColor: Int = BLACK,
+    val placement: GaplessPlacement = GaplessPlacement.Full,
 ) {
     val contentScale: ContentScale
         get() = when (fit) {
@@ -25,6 +27,37 @@ internal data class Framing(
         const val BLACK: Int = 0xFF000000.toInt()
     }
 }
+
+/** The pixels [placement] covers in a [width] x [height] player: left, top, width, height. */
+internal fun placedBox(width: Int, height: Int, placement: GaplessPlacement): IntArray {
+    val left = (placement.x * width).roundToInt()
+    val top = (placement.y * height).roundToInt()
+    // From the rounded far edges, so areas that meet in fractions meet in pixels too.
+    val right = ((placement.x + placement.width) * width).roundToInt().coerceAtMost(width)
+    val bottom = ((placement.y + placement.height) * height).roundToInt().coerceAtMost(height)
+    return intArrayOf(left, top, (right - left).coerceAtLeast(1), (bottom - top).coerceAtLeast(1))
+}
+
+/**
+ * Takes the whole space and gives the content only the part [placement] names. Modifiers after
+ * this one, such as a background, apply to that part alone, so the rest stays see-through.
+ */
+internal fun Modifier.placed(placement: GaplessPlacement): Modifier =
+    if (placement == GaplessPlacement.Full) {
+        fillMaxSize()
+    } else {
+        layout { measurable, constraints ->
+            if (!constraints.hasBoundedWidth || !constraints.hasBoundedHeight) {
+                val placeable = measurable.measure(constraints)
+                return@layout layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+            }
+            val width = constraints.maxWidth
+            val height = constraints.maxHeight
+            val (left, top, w, h) = placedBox(width, height, placement)
+            val placeable = measurable.measure(Constraints.fixed(w, h))
+            layout(width, height) { placeable.place(left, top) }
+        }
+    }
 
 /** The size of a video's picture in pixels, after any non-square pixels are made square. */
 internal data class ContentSize(val width: Float, val height: Float) {

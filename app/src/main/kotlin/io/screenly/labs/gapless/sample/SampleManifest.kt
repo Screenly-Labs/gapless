@@ -3,6 +3,8 @@ package io.screenly.labs.gapless.sample
 import android.content.Context
 import io.screenly.labs.gapless.GaplessAsset
 import io.screenly.labs.gapless.GaplessFit
+import io.screenly.labs.gapless.GaplessPlacement
+import io.screenly.labs.gapless.GaplessRtspTransport
 import org.json.JSONObject
 
 /** An asset and how long the sample app shows it. */
@@ -10,6 +12,15 @@ data class SampleItem(val asset: GaplessAsset, val durationMs: Long) {
     /** The item with a video's volume set to [volume]; other assets have none. */
     fun withVolume(volume: Float): SampleItem =
         if (asset is GaplessAsset.Video) copy(asset = asset.copy(volume = volume)) else this
+
+    /** The item shown in [placement], in [layer]. */
+    fun placed(placement: GaplessPlacement, layer: Int): SampleItem = copy(
+        asset = when (asset) {
+            is GaplessAsset.Video -> asset.copy(placement = placement, layer = layer)
+            is GaplessAsset.Image -> asset.copy(placement = placement, layer = layer)
+            is GaplessAsset.Web -> asset.copy(placement = placement, layer = layer)
+        },
+    )
 }
 
 /**
@@ -30,9 +41,9 @@ class SampleManifest(
         playlists[name]?.let { items(it, volume, allowUhd) }
 
     /** The named items in order, or null if any id is unknown. */
-    fun items(ids: List<String>, volume: Float, allowUhd: Boolean): List<SampleItem>? =
-        ids.takeIf { it.all(items::containsKey) }
-            ?.map { id -> items.getValue(id) }
+    fun items(ids: List<String>, volume: Float, allowUhd: Boolean, rtspTcp: Boolean = false): List<SampleItem>? =
+        ids.takeIf { it.all { id -> "://" in id || id in items } }
+            ?.map { id -> items[id] ?: SampleItem(GaplessAsset.Video(id = id, uri = id, rtspTransport = if (rtspTcp) GaplessRtspTransport.Tcp else GaplessRtspTransport.Udp), URL_DURATION_MS) }
             ?.filter { allowUhd || it.asset.id in broken || !it.asset.isUhdVideo() }
             ?.map { it.withVolume(volume) }
 
@@ -92,6 +103,9 @@ class SampleManifest(
     companion object {
         const val PATH = "samples/samples.json"
         private const val ASSET_PREFIX = "file:///android_asset/samples/"
+
+        /** How long an asset given as a bare URL, such as an RTSP stream, plays before the next. */
+        private const val URL_DURATION_MS = 20_000L
 
         /** `contain`, `cover`, `stretch` or `original`, in any case. */
         fun parseFit(name: String): GaplessFit =
