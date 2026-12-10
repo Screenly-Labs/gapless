@@ -1,0 +1,198 @@
+package io.screenly.labs.gapless.internal.video
+
+import android.content.Context
+import android.os.Handler
+import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Where the two slots draw. The engine tells it what happens to each slot's player and decoder,
+ * and asks it to put a slot's clip on screen; how that is done depends on the kind of view.
+ * Main thread only, except [takeStill].
+ */
+internal interface VideoSurfaces {
+    /** The view of slot 0 and of slot 1. The same view twice when the slots share one. */
+    val views: Array<View>
+
+    /** Both slots draw on one view, taking turns. */
+    val shared: Boolean
+
+    /** [player] has just been built for [slot], or rebuilt. */
+    fun onPlayerBuilt(slot: Int, player: ExoPlayer)
+
+    /**
+     * [slot]'s clip is the one to show from now on. With [opening] its decoder is only now being
+     * opened. Returns true when the clip starts over on its surface, so that its start is the
+     * first frame after it is next ready.
+     */
+    fun give(slot: Int, opening: Boolean = false): Boolean
+
+    fun onDecoderInitialized(slot: Int, decoderName: String)
+
+    fun onDecoderReleased(slot: Int)
+
+    /** [slot]'s player became ready. Returns true when the clip starts over, as [give] does. */
+    fun onReady(slot: Int): Boolean
+
+    /** [slot] holds a staged clip that has nowhere to draw its first frame until its cut. */
+    fun isStagedWithoutSurface(slot: Int): Boolean
+
+    /**
+     * Playback thread: true, once, when the frame just released on [slot] is the still the staged
+     * clip was paused on and not the first frame of it moving.
+     */
+    fun takeStill(slot: Int): Boolean
+
+    /** Forgets a still expected on [slot]. */
+    fun clearStill(slot: Int)
+}
+
+/** One TextureView per slot. Each player keeps its own view for good. */
+internal class TextureSurfaces(context: Context) : VideoSurfaces {
+    override val views: Array<View> =
+        arrayOf(TextureView(context).apply { isOpaque = true }, TextureView(context).apply { isOpaque = true })
+    override val shared = false
+
+    override fun onPlayerBuilt(slot: Int, player: ExoPlayer) = player.setVideoTextureView(views[slot] as TextureView)
+    override fun give(slot: Int, opening: Boolean) = false
+    override fun onDecoderInitialized(slot: Int, decoderName: String) = Unit
+    override fun onDecoderReleased(slot: Int) = Unit
+    override fun onReady(slot: Int) = false
+    override fun isStagedWithoutSurface(slot: Int) = false
+    override fun takeStill(slot: Int) = false
+    override fun clearStill(slot: Int) = Unit
+}
+
+/**
+ * One SurfaceView that the two slots take turns on. The view never moves or hides at a cut between
+ * videos: two stacked surfaces, or one that is moved, can show black while the window catches up.
+ *
+ * A surface takes one decoder at a time, so the slot that had it lets go first; its last frame
+ * stays up until the new decoder draws.
+ *
+ * A player is given the surface only once its decoder exists. A decoder created with no surface
+ * draws through the GPU, like any other layer. One created on the SurfaceView itself may be wired
+ * to the chip's hardware video plane, and some TVs blank that plane when the decoder lets go of
+ * the surface at the next cut, which shows as a black blink. docs/surfaceview-cuts.md has the
+ * measurements and what this order costs.
+ */
+internal class SharedSurface(
+    context: Context,
+    private val slots: VideoSlots,
+    private val handler: Handler,
+) : VideoSurfaces {
+    private val view = SurfaceView(context)
+    override val views: Array<View> = arrayOf(view, view)
+    override val shared = true
+
+    // The slot whose clip belongs on the surface, or -1 before the first clip plays.
+    private var owner = -1
+
+    // The slot whose player really has the surface, or -1. It trails [owner] while the owner's
+    // decoder does not exist yet.
+    private var holder = -1
+
+    // Whether each slot's player has a video decoder open.
+    private val decoderUp = BooleanArray(2)
+
+    // Whether each slot's decoder takes the frames it has already decoded along to a new surface.
+    // The older OMX decoders do: Android moves their buffers to the new surface with them. Any
+    // other decoder is assumed to lose those frames, as the test TV's Codec2 decoder does.
+    private val movesFrames = BooleanArray(2)
+
+    // Per slot: the next frame released is the one the staged clip was paused on, drawn on the
+    // surface it has just been given. Set on the main thread, cleared on the playback thread.
+    private val stillNext = arrayOf(AtomicBoolean(false), AtomicBoolean(false))
+
+    // A new player has no decoder; it gets the surface once it has one.
+    override fun onPlayerBuilt(slot: Int, player: ExoPlayer) {
+        decoderUp[slot] = false
+        movesFrames[slot] = false
+        if (holder == slot) holder = -1
+    }
+
+    override fun give(slot: Int, opening: Boolean): Boolean {
+        if (owner == slot) return false
+        if (holder >= 0) slots.player(holder).clearVideoSurfaceView(view)
+        holder = -1
+        owner = slot
+        // A clip that is ready with no decoder reported is on a device that opens none without
+        // a surface. One whose decoder is only now being opened ([opening]) is ready already,
+        // from having its source opened ahead, and still has to wait for the decoder.
+        if (!decoderUp[slot] && (opening || slots.player(slot).playbackState != Player.STATE_READY)) {
+            val generation = slots.generation(slot)
+            handler.postDelayed({
+                if (!slots.released && slots.generation(slot) == generation && owner == slot && holder != slot) {
+                    attach(slot)
+                }
+            }, DECODER_WAIT_MS)
+            return true
+        }
+        return attach(slot)
+    }
+
+    override fun onDecoderInitialized(slot: Int, decoderName: String) {
+        decoderUp[slot] = true
+        movesFrames[slot] = decoderName.startsWith("OMX.")
+        if (slot == owner && holder != slot) attach(slot, fresh = true)
+    }
+
+    override fun onDecoderReleased(slot: Int) {
+        decoderUp[slot] = false
+        movesFrames[slot] = false
+        // So that the decoder that replaces it is not created on the surface.
+        if (holder == slot) {
+            slots.player(slot).clearVideoSurfaceView(view)
+            holder = -1
+        }
+    }
+
+    // No decoder reported itself: the player can't open one with no surface.
+    override fun onReady(slot: Int): Boolean = slot == owner && holder != slot && attach(slot)
+
+    override fun isStagedWithoutSurface(slot: Int) = slot != owner
+
+    override fun takeStill(slot: Int) = stillNext[slot].compareAndSet(true, false)
+
+    override fun clearStill(slot: Int) = stillNext[slot].set(false)
+
+    /** Sets the surface on [slot]'s player. Returns true when the clip starts over on it. */
+    private fun attach(slot: Int, fresh: Boolean = false): Boolean {
+        holder = slot
+        val p = slots.player(slot)
+        p.setVideoSurfaceView(view)
+        // A decoder that has only just been created has shown nothing yet and has nothing to redo.
+        if (fresh) return false
+        // A staged clip has already decoded its first frames into buffers of the surface it had
+        // while it waited. A decoder that brings them along needs nothing more: the player draws
+        // the frame the clip is paused on at once, and the clip's start is the frame after that.
+        if (movesFrames[slot]) {
+            stillNext[slot].set(true)
+            return false
+        }
+        // Other decoders can't show those frames on the new surface and drop them silently,
+        // a third of a second of video on the test TV. A seek makes the decoder start over, on
+        // buffers of this surface. A seek to where the player already is does nothing, so it goes
+        // a millisecond on and straight back; staying there would skip the clip's first frame.
+        // A live stream is left alone: it can't seek, and Media3's RTSP client crashes the process
+        // on two seeks in a row. It shows its next frames once the decoder has caught up.
+        val seekable = p.isCurrentMediaItemSeekable && !p.isCurrentMediaItemLive &&
+            slots.item(slot)?.let(::isRtsp) != true
+        if (seekable && (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING)) {
+            val position = p.currentPosition
+            p.seekTo(position + 1)
+            p.seekTo(position)
+            return true
+        }
+        return false
+    }
+
+    private companion object {
+        // How long a clip waits for its decoder to exist before it takes the surface anyway.
+        const val DECODER_WAIT_MS = 1_000L
+    }
+}
