@@ -295,9 +295,11 @@ internal class DualVideoStateMachine(
     // --- Cutting to a clip ---
 
     fun play(item: PlaybackItem.Video) {
-        retired = false
         val target = inactiveSlot
         val old = currentSlot
+        // Whether a clip of this engine is what the layer shows now, to be cut away from.
+        val replacesClip = items[old] != null && !retired
+        retired = false
 
         if (items[target]?.playbackId != item.playbackId) load(target, item)
 
@@ -316,7 +318,7 @@ internal class DualVideoStateMachine(
         hardCuts.onCut()
 
         if (deferred[target]) {
-            hardCut(from = old, to = target, item)
+            hardCut(from = old, to = target, item, replacesClip)
             return
         }
 
@@ -329,8 +331,12 @@ internal class DualVideoStateMachine(
     /**
      * Frees the outgoing clip's decoder, then opens the incoming one. The outgoing slot stays on
      * screen, frozen on its last frame, until the new clip draws; see [onFirstFrame].
+     *
+     * Without [replacesClip] the layer was showing an image, a page or nothing, and there is no
+     * frame to hold. A shared SurfaceView is then laid out for the incoming clip at once: it comes
+     * into view with this cut, and the outgoing slot's layout is that of a clip long gone.
      */
-    private fun hardCut(from: Int, to: Int, item: PlaybackItem.Video) {
+    private fun hardCut(from: Int, to: Int, item: PlaybackItem.Video, replacesClip: Boolean) {
         deferred[to] = false
         setReady(to, false)
         clearSlot(from, keepFrame = true)
@@ -340,6 +346,7 @@ internal class DualVideoStateMachine(
             setFraming(to, item.framing)
         }
         pendingFlip = to
+        if (surfaces.shared && !replacesClip) renderState = renderState.copy(activeSlot = to)
         cutRetryUsed = false
         leases.acquire(to, playing = true)
         // The decoder shows the clip's first frame while the clip is still buffering, up to half
@@ -388,6 +395,11 @@ internal class DualVideoStateMachine(
     /**
      * Stops [slot] and forgets its item. With [keepFrame] the slot keeps its layout so the last
      * decoded frame, which the TextureView holds on to, stays correctly shaped on screen.
+     *
+     * On a shared SurfaceView the layout is always kept. The view is laid out for the active slot,
+     * and may still be on screen with that slot's last frame while what replaced the video is
+     * drawn. Laid out afresh it would fill the layer and cover the layers under it. The next clip
+     * brings its own layout.
      */
     private fun clearSlot(slot: Int, keepFrame: Boolean) {
         slotGeneration[slot]++
@@ -407,7 +419,7 @@ internal class DualVideoStateMachine(
         p.clearMediaItems()
         p.playWhenReady = false
         setReady(slot, false)
-        if (!keepFrame) {
+        if (!keepFrame && !surfaces.shared) {
             setSize(slot, null)
             setFraming(slot, null)
         }
@@ -433,8 +445,19 @@ internal class DualVideoStateMachine(
         handler.postDelayed({
             if (!released && slotGeneration[slot] == generation && (slot != currentSlot || retired)) {
                 clearSlot(slot, keepFrame = false)
+                if (retired) stageParked(1 - slot)
             }
         }, SURFACE_HOLD_MS)
+    }
+
+    /**
+     * Gives [slot]'s clip its decoder now that the retired clip has let go of its own. A clip
+     * staged while the retired one was still held on its surface was parked behind it, as for a
+     * hard cut, though nothing of this engine will be playing at its cut.
+     */
+    private fun stageParked(slot: Int) {
+        val item = items[slot] ?: return
+        if (deferred[slot] && items[1 - slot] == null) load(slot, item)
     }
 
     /**

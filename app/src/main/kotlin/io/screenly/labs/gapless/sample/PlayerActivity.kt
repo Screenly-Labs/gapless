@@ -116,7 +116,7 @@ class PlayerActivity : ComponentActivity() {
             if (intent.hasExtra(EXTRA_UHD)) intent.getBooleanExtra(EXTRA_UHD, true) else displayIsAboveFullHd()
         // Synced playback across devices: "leader" on one, the leader's address on the others.
         intent.getStringExtra(EXTRA_SYNC)?.let { sync ->
-            startSynced(manifest, sync, volume, allowUhd, showClock)
+            startSynced(manifest, sync, volume, showClock)
             return
         }
 
@@ -183,19 +183,7 @@ class PlayerActivity : ComponentActivity() {
             else -> GaplessRotation.Deg0
         }
 
-        val videoConfig = GaplessVideoConfig(
-            // true: a decoder that can't open falls back to a software one instead of failing.
-            enableDecoderFallback = intent.getBooleanExtra(EXTRA_FALLBACK, false),
-            // How many video decoders the layers share; without it each uses up to two.
-            maxVideoDecoders = intent.getIntExtra(EXTRA_DECODERS, 0).takeIf { it > 0 },
-            rejectOverDecoderLimit = intent.getBooleanExtra(EXTRA_REJECT_OVER_LIMIT, false),
-            // Video on SurfaceViews, which a busy page can't slow down. Only when not rotated.
-            surfaceView = intent.getBooleanExtra(EXTRA_SURFACE, false),
-            // maxBufferMs >= the clip length so ExoPlayer can preload the next clip across the
-            // whole slot instead of only its final few seconds.
-            minBufferMs = 2_000,
-            maxBufferMs = 12_000,
-        )
+        val videoConfig = videoConfig()
 
         setContent {
             MaterialTheme {
@@ -213,36 +201,64 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** The video settings the launch extras ask for. */
+    private fun videoConfig() = GaplessVideoConfig(
+        // true: a decoder that can't open falls back to a software one instead of failing.
+        enableDecoderFallback = intent.getBooleanExtra(EXTRA_FALLBACK, false),
+        // How many video decoders the layers share; without it each uses up to two.
+        maxVideoDecoders = intent.getIntExtra(EXTRA_DECODERS, 0).takeIf { it > 0 },
+        rejectOverDecoderLimit = intent.getBooleanExtra(EXTRA_REJECT_OVER_LIMIT, false),
+        // Video on SurfaceViews, which a busy page can't slow down. Only when not rotated.
+        surfaceView = intent.getBooleanExtra(EXTRA_SURFACE, false),
+        // maxBufferMs >= the clip length so ExoPlayer can preload the next clip across the
+        // whole slot instead of only its final few seconds.
+        minBufferMs = 2_000,
+        maxBufferMs = 12_000,
+    )
+
     /**
-     * Plays one player in step with other devices: [role] is "leader", which also picks the
-     * playlist for everyone, or the leader's address. See [ClockSync] and [SyncedRunner].
+     * Plays in step with other devices: [role] is "leader", which also picks the playlist for
+     * everyone, or the leader's address. See [ClockSync] and [SyncedRunner].
+     *
+     * With two layers the playlist plays in the left half, and again in the right half one asset
+     * ahead and muted, each layer on the shared schedule.
      */
-    private fun startSynced(
-        manifest: SampleManifest,
-        role: String,
-        volume: Float,
-        allowUhd: Boolean,
-        showClock: Boolean,
-    ) {
+    private fun startSynced(manifest: SampleManifest, role: String, volume: Float, showClock: Boolean) {
         val sync = if (role == "leader") {
-            ClockSync.leader(resolvePlaylist(manifest, EXTRA_IDS, EXTRA_PLAYLIST, DEFAULT_PLAYLIST, volume, allowUhd).map { it.asset.id })
+            ClockSync.leader(resolvePlaylist(manifest, EXTRA_IDS, EXTRA_PLAYLIST, DEFAULT_PLAYLIST, volume, allowUhd = true).map { it.asset.id })
         } else {
             ClockSync.follower(role)
         }
+        val anchor = intent.getBooleanExtra(EXTRA_ANCHOR, true)
+        val lateMs = intent.getIntExtra(EXTRA_LATE_MS, 0).toLong()
+        val layers = intent.getIntExtra(EXTRA_LAYERS, 1).coerceIn(1, 2)
+        val volume2 = intent.getFloatExtra(EXTRA_VOLUME2, 0f)
         // The leader's list as is: filtering it here could leave this device on a different schedule.
-        val runner = SyncedRunner(
-            lifecycleScope,
-            sync,
-            anchor = intent.getBooleanExtra(EXTRA_ANCHOR, true),
-            lateMs = intent.getIntExtra(EXTRA_LATE_MS, 0).toLong(),
-        ) { ids -> manifest.items(ids, volume, allowUhd = true) }
-        Log.d(TAG, "Synced playback as ${if (sync.isLeader) "leader" else "follower of $role"}")
-        runner.start()
+        val runner = SyncedRunner(lifecycleScope, sync, anchor, lateMs) { ids ->
+            val items = manifest.items(ids, volume, allowUhd = true)
+            if (layers == 1) items else items?.map { it.placed(GaplessPlacement(width = 0.5f), layer = 0) }
+        }
+        val runners = buildList {
+            add(runner)
+            if (layers == 2) add(
+                SyncedRunner(lifecycleScope, sync, anchor, lateMs, layer = 1, controller = runner.controller) { ids ->
+                    manifest.items(ids.drop(1) + ids.take(1), volume2, allowUhd = true)
+                        ?.map { it.placed(GaplessPlacement(x = 0.5f, width = 0.5f), layer = 1) }
+                }
+            )
+        }
+        Log.d(TAG, "Synced playback as ${if (sync.isLeader) "leader" else "follower of $role"}, layers: $layers")
+        runners.forEach { it.start() }
+        val videoConfig = videoConfig()
 
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
-                    GaplessPlayer(modifier = Modifier.fillMaxSize(), controller = runner.controller)
+                    GaplessPlayer(
+                        modifier = Modifier.fillMaxSize(),
+                        controller = runner.controller,
+                        videoConfig = videoConfig,
+                    )
                     if (showClock) SharedClock(sync, runner)
                 }
             }

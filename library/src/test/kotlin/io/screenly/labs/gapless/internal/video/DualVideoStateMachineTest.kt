@@ -22,6 +22,7 @@ import io.screenly.labs.gapless.GaplessClock
 import io.screenly.labs.gapless.GaplessFit
 import io.screenly.labs.gapless.internal.ContentSize
 import io.screenly.labs.gapless.internal.Framing
+import io.screenly.labs.gapless.GaplessPlacement
 import io.screenly.labs.gapless.GaplessVideoConfig
 import io.screenly.labs.gapless.internal.VideoTimeline
 import io.screenly.labs.gapless.internal.PlaybackItem
@@ -1318,6 +1319,68 @@ class DualVideoStateMachineTest {
         assertTrue(playerOf(a).seeks.isEmpty())
         assertFalse(playerOf(a).hasSurface)
     }
+
+    @Test
+    fun `on SurfaceViews a retired clip keeps its layout when its slot is cleared`() {
+        start(surfaceView = true)
+        val a = video("a", Framing(placement = GaplessPlacement(width = 0.5f)))
+        playFirst(a)
+        val pa = playerOf(a)
+
+        engine.retire()
+        idle(600)
+
+        assertEquals("it would fill the layer over the layers under it", a.framing, shownFraming())
+        assertTrue("the clip itself is gone", pa.stops > 0)
+    }
+
+    @Test
+    fun `on SurfaceViews a hard cut from an image lays the surface out for the new clip at once`() {
+        start(GaplessVideoConfig(hardCuts = true), surfaceView = true)
+        val a = video("a", Framing(placement = GaplessPlacement(width = 0.5f)))
+        val b = video("b", Framing(placement = GaplessPlacement(x = 0.5f, width = 0.5f)))
+        playFirst(a)
+        engine.retire() // an image took over
+        engine.prepare(b) // parked: a still holds its decoder
+
+        engine.play(b)
+
+        assertEquals("no frame of this engine is on screen to hold", b.framing, shownFraming())
+    }
+
+    @Test
+    fun `on SurfaceViews a hard cut between clips keeps the outgoing layout until the new clip draws`() {
+        start(GaplessVideoConfig(hardCuts = true), surfaceView = true)
+        val a = video("a", Framing(placement = GaplessPlacement(width = 0.5f)))
+        val b = video("b", Framing(placement = GaplessPlacement(x = 0.5f, width = 0.5f)))
+        playFirst(a)
+        engine.prepare(b)
+
+        engine.play(b)
+        assertEquals(a.framing, shownFraming())
+
+        playerOf(b).firstFrame()
+        assertEquals(b.framing, shownFraming())
+    }
+
+    @Test
+    fun `on SurfaceViews a clip parked behind a retired one gets its decoder once that one is gone`() {
+        start(GaplessVideoConfig(hardCuts = true), surfaceView = true)
+        val a = video("a")
+        val b = video("b")
+        playFirst(a)
+        engine.retire() // an image took over; a is held on its surface a moment longer
+        engine.prepare(b)
+        val pb = playerOf(b)
+        assertTrue("parked behind a", pb.videoOff)
+
+        idle(600)
+
+        assertFalse("staged with its decoder, for a cut that is not a hard cut", pb.videoOff)
+    }
+
+    private fun shownFraming() =
+        if (engine.renderState.activeSlot == 0) engine.renderState.framingA else engine.renderState.framingB
 
     private fun playFirst(item: PlaybackItem.Video) {
         engine.prepare(item)
