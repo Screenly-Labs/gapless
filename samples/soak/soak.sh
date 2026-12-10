@@ -34,8 +34,14 @@ reconnect() {
 }
 
 launch() {
+    local out
     # shellcheck disable=SC2086
-    $A shell am start -S -n $PKG/.MainActivity --es playlist "$PLAYLIST" $EXTRAS >/dev/null 2>&1
+    out=$($A shell am start -S -n $PKG/.MainActivity --es playlist "$PLAYLIST" $EXTRAS 2>&1 | tr -d '\r')
+    # A launch the OS refuses (a kiosk lock, a missing app) would otherwise look like a player
+    # that plays nothing.
+    if echo "$out" | grep -qiE "error|exception|denied|not allowed|does not exist"; then
+        log "launch failed: $(echo "$out" | grep -iE "error|exception|denied|not allowed|does not exist" | head -1)"
+    fi
 }
 
 # Keep the computer awake for as long as this script runs (macOS).
@@ -46,6 +52,11 @@ $A shell appops set $PKG SYSTEM_ALERT_WINDOW allow
 log "soak start: $HOURS h, sample every ${INTERVAL}s, device $SERIAL, playlist $PLAYLIST, extras: $EXTRAS"
 $A logcat -c
 launch
+# Give the player's process a moment to come up, so the first sample has one to measure.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    [ -n "$($A shell pidof $PKG:player 2>/dev/null | tr -d '\r')" ] && break
+    sleep 1
+done
 
 # The player's logs, restarted whenever adb drops.
 (
@@ -60,7 +71,10 @@ launch
     done
 ) &
 LOGCAT_LOOP=$!
-trap 'kill $LOGCAT_LOOP 2>/dev/null; pkill -P $LOGCAT_LOOP 2>/dev/null' EXIT
+# The loop's adb child goes first: once the loop is dead the child has no parent to be found by,
+# and would keep writing to this run's log.
+trap 'pkill -P $LOGCAT_LOOP 2>/dev/null; kill $LOGCAT_LOOP 2>/dev/null; pkill -P $LOGCAT_LOOP 2>/dev/null' EXIT
+trap 'exit 130' INT TERM
 
 echo "time,uptime_s,player_pid,pss_kb,java_kb,native_kb,graphics_kb,threads,fds,cpu_jiffies,memavail_kb,swapfree_kb,load1,hal_rss_kb,swcodec_rss_kb,renderer_kb,on_screen" \
     > "$OUT/samples.csv"
@@ -88,7 +102,9 @@ while [ "$(date +%s)" -lt "$END" ]; do
     renderer=$($A shell 'for p in $(pgrep -f webview:sandboxed_process); do grep -hE "VmRSS|VmSwap" /proc/$p/status; done' \
         2>/dev/null | awk '{s+=$2} END{if (NR) print s}')
     # The process alone isn't enough: Android restarts :player for its service without the activity.
-    if $A shell dumpsys activity activities 2>/dev/null | grep -q "topResumedActivity=.*$PKG/.PlayerActivity"; then
+    # Android 11 and later name it topResumedActivity; Android 10 and earlier, mResumedActivity.
+    if $A shell dumpsys activity activities 2>/dev/null |
+        grep -qE "(topResumedActivity=|mResumedActivity:).*$PKG/.PlayerActivity"; then
         shown=1
     else
         shown=0
@@ -105,7 +121,8 @@ while [ "$(date +%s)" -lt "$END" ]; do
     fi
     if [ -n "$pid" ]; then
         mi=$($A shell dumpsys meminfo "$pid" | tr -d '\r')
-        pss=$(echo "$mi" | awk '/TOTAL PSS:/{print $3; exit}')
+        # "TOTAL PSS: n" on Android 11 and later, "TOTAL: n" in the same summary before that.
+        pss=$(echo "$mi" | awk '/TOTAL PSS:/{print $3; exit} /^ *TOTAL:/{print $2; exit}')
         java=$(echo "$mi" | awk '/Java Heap:/{print $3; exit}')
         native=$(echo "$mi" | awk '/Native Heap:/{print $3; exit}')
         gfx=$(echo "$mi" | awk '/Graphics:/{print $2; exit}')

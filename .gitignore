@@ -38,8 +38,9 @@ secrets.properties
 
 .claude/*
 !.claude/skills/
-# Python venv for samples/generate.py
+# Python: the venv for samples/generate.py, and bytecode caches
 .venv/
+__pycache__/
 
 # Output of samples/soak/soak.sh
 soak-*/
