@@ -41,6 +41,22 @@ public sealed interface GaplessAsset {
     public val requestHeaders: Map<String, String>
 
     /**
+     * Where on the player the asset is shown. The default fills the player. Each asset has its
+     * own, so one cut can move content to another part of the screen.
+     */
+    public val placement: GaplessPlacement
+
+    /**
+     * Which layer of the player the asset plays in. Each layer shows one asset at a time and has
+     * its own next asset: [GaplessController.play] replaces what is in the asset's layer and leaves
+     * the other layers playing. Higher layers are drawn over lower ones. The default is 0.
+     *
+     * To show a video with a ticker under it, play the videos in layer 0 with a placement that
+     * leaves the bottom free, and the ticker in layer 1 with a placement at the bottom.
+     */
+    public val layer: Int
+
+    /**
      * A video file or stream, played by ExoPlayer.
      *
      * @property mimeType The video's MIME type, such as `video/mp4` or `application/x-mpegURL`.
@@ -59,6 +75,8 @@ public sealed interface GaplessAsset {
      * live streams.
      * @property requestHeaders Sent with every request for the video: the file, or a stream's
      * manifest, segments and keys.
+     * @property rtspTransport RTSP streams only: whether the video arrives over UDP, the default,
+     * or TCP. See [GaplessRtspTransport]. Other videos ignore it.
      */
     public data class Video(
         override val id: String,
@@ -71,6 +89,9 @@ public sealed interface GaplessAsset {
         override val fit: GaplessFit = GaplessFit.Contain,
         override val backgroundColor: Int = BLACK,
         override val requestHeaders: Map<String, String> = emptyMap(),
+        override val placement: GaplessPlacement = GaplessPlacement.Full,
+        override val layer: Int = 0,
+        val rtspTransport: GaplessRtspTransport = GaplessRtspTransport.Udp,
     ) : GaplessAsset
 
     /**
@@ -91,6 +112,8 @@ public sealed interface GaplessAsset {
         override val fit: GaplessFit = GaplessFit.Contain,
         override val backgroundColor: Int = BLACK,
         override val requestHeaders: Map<String, String> = emptyMap(),
+        override val placement: GaplessPlacement = GaplessPlacement.Full,
+        override val layer: Int = 0,
     ) : GaplessAsset
 
     /**
@@ -135,6 +158,8 @@ public sealed interface GaplessAsset {
         override val fit: GaplessFit = GaplessFit.Contain,
         override val backgroundColor: Int = BLACK,
         override val requestHeaders: Map<String, String> = emptyMap(),
+        override val placement: GaplessPlacement = GaplessPlacement.Full,
+        override val layer: Int = 0,
     ) : GaplessAsset
 
     /** Which asset type plays a MIME type. */

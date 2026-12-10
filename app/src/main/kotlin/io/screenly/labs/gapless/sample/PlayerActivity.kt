@@ -39,6 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.lifecycleScope
+import io.screenly.labs.gapless.GaplessAsset
+import io.screenly.labs.gapless.GaplessController
+import io.screenly.labs.gapless.GaplessPlacement
 import io.screenly.labs.gapless.GaplessPlayer
 import io.screenly.labs.gapless.GaplessRotation
 import io.screenly.labs.gapless.GaplessVideoConfig
@@ -52,7 +55,14 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_UHD = "uhd"
         const val EXTRA_IDS = "ids"
         const val EXTRA_PLAYERS = "players"
+        const val EXTRA_LAYERS = "layers"
+        const val EXTRA_KINDS2 = "kinds2"
+        const val EXTRA_LAYOUTS = "layouts"
+        const val EXTRA_SURFACE = "surface"
+        const val EXTRA_RTSP_TCP = "rtspTcp"
+        const val EXTRA_HOLD_MS = "holdMs"
         const val EXTRA_FALLBACK = "fallback"
+        const val EXTRA_DECODERS = "decoders"
         const val EXTRA_ROTATION = "rotation"
         const val EXTRA_PLAYLIST2 = "playlist2"
         const val EXTRA_IDS2 = "ids2"
@@ -109,13 +119,20 @@ class PlayerActivity : ComponentActivity() {
             return
         }
 
-        // One player, or two side by side, each with its own controller and schedule.
-        val players = intent.getIntExtra(EXTRA_PLAYERS, 1).coerceIn(1, 2)
+        // One player. With two layers, each plays its own schedule in its half of the screen.
+        val layers = intent.getIntExtra(EXTRA_LAYERS, intent.getIntExtra(EXTRA_PLAYERS, 1)).coerceIn(1, 2)
         val first = resolvePlaylist(manifest, EXTRA_IDS, EXTRA_PLAYLIST, DEFAULT_PLAYLIST, volume, allowUhd)
-        val runners = buildList {
-            add(PlaylistRunner(lifecycleScope, if (players == 2) "left" else "", first))
-            if (players == 2) {
-                // The second player stays muted unless asked, so the two soundtracks don't mix.
+        val controller = GaplessController(scope = lifecycleScope, preloadMs = 3_000)
+        // Layouts instead of playlists: whole screens of assets, switched in one cut.
+        val layoutMode = intent.getBooleanExtra(EXTRA_LAYOUTS, false)
+        val runners = if (layoutMode) emptyList() else buildList {
+            if (layers == 1) {
+                add(PlaylistRunner(lifecycleScope, "", first, controller))
+            } else {
+                val left = GaplessPlacement(x = 0f, y = 0f, width = 0.5f, height = 1f)
+                val right = GaplessPlacement(x = 0.5f, y = 0f, width = 0.5f, height = 1f)
+                add(PlaylistRunner(lifecycleScope, "left", first.map { it.placed(left, layer = 0) }, controller, layer = 0))
+                // The second layer stays muted unless asked, so the two soundtracks don't mix.
                 val volume2 = intent.getFloatExtra(EXTRA_VOLUME2, 0f)
                 // Without its own list, it plays the first one shifted by one, so the two differ.
                 val second = if (intent.hasExtra(EXTRA_IDS2) || intent.hasExtra(EXTRA_PLAYLIST2)) {
@@ -123,15 +140,39 @@ class PlayerActivity : ComponentActivity() {
                 } else {
                     (first.drop(1) + first.take(1)).map { it.withVolume(volume2) }
                 }
-                add(PlaylistRunner(lifecycleScope, "right", second))
+                add(PlaylistRunner(lifecycleScope, "right", second.map { it.placed(right, layer = 1) }, controller, layer = 1))
             }
         }
+        // The kinds of asset the second layer plays, such as "image,web"; all of them if not given.
+        val kinds2 = intent.getStringExtra(EXTRA_KINDS2)?.split(',')?.mapNotNull { name ->
+            GaplessAsset.Kind.entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+        }?.toSet()
         Log.d(
             TAG,
-            "Players: $players (uhd=$allowUhd, rotation=${intent.getIntExtra(EXTRA_ROTATION, 0)}, " +
-                "fallback=${intent.getBooleanExtra(EXTRA_FALLBACK, false)})",
+            "Layers: $layers (uhd=$allowUhd, rotation=${intent.getIntExtra(EXTRA_ROTATION, 0)}, " +
+                "fallback=${intent.getBooleanExtra(EXTRA_FALLBACK, false)}, " +
+                "decoders=${intent.getIntExtra(EXTRA_DECODERS, 0)}, kinds2=$kinds2)",
         )
         runners.forEach { it.start() }
+        if (layoutMode) {
+            fun asset(id: String, placement: GaplessPlacement, layer: Int = 0) =
+                manifest.items(listOf(id), volume, allowUhd = true)!!.single().placed(placement, layer).asset
+            val leftHalf = GaplessPlacement(width = 0.5f)
+            val rightHalf = GaplessPlacement(x = 0.5f, width = 0.5f)
+            val strip = GaplessPlacement(y = 0.8f, height = 0.2f)
+            val layouts = listOf(
+                listOf(asset("h264_1080p30", leftHalf), asset("image_1920x1080_jpg", rightHalf, layer = 1)),
+                // The same clip carries on full screen, with a page in a strip over its bottom.
+                listOf(asset("h264_1080p30", GaplessPlacement.Full), asset("web_timer", strip, layer = 1)),
+                // One clip alone: the strip's layer is cleared.
+                listOf(asset("hevc_1080p30", GaplessPlacement.Full)),
+                listOf(
+                    asset("vp9_1080p30", GaplessPlacement(width = 0.7f)),
+                    asset("image_1920x1080_alpha_png", GaplessPlacement(x = 0.7f, width = 0.3f), layer = 1),
+                ),
+            )
+            LayoutRunner(lifecycleScope, controller, layouts, holdMs = intent.getIntExtra(EXTRA_HOLD_MS, 3_000).toLong()).start()
+        }
 
         // Clockwise, for a screen mounted on its side: 0, 90, 180 or 270.
         val rotation = when (intent.getIntExtra(EXTRA_ROTATION, 0)) {
@@ -140,11 +181,14 @@ class PlayerActivity : ComponentActivity() {
             270 -> GaplessRotation.Deg270
             else -> GaplessRotation.Deg0
         }
-        val sideways = rotation == GaplessRotation.Deg90 || rotation == GaplessRotation.Deg270
 
         val videoConfig = GaplessVideoConfig(
             // true: a decoder that can't open falls back to a software one instead of failing.
             enableDecoderFallback = intent.getBooleanExtra(EXTRA_FALLBACK, false),
+            // How many video decoders the layers share; without it each uses up to two.
+            maxVideoDecoders = intent.getIntExtra(EXTRA_DECODERS, 0).takeIf { it > 0 },
+            // Video on SurfaceViews, which a busy page can't slow down. Only when not rotated.
+            surfaceView = intent.getBooleanExtra(EXTRA_SURFACE, false),
             // maxBufferMs >= the clip length so ExoPlayer can preload the next clip across the
             // whole slot instead of only its final few seconds.
             minBufferMs = 2_000,
@@ -154,25 +198,13 @@ class PlayerActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
-                    // On a sideways screen, players stacked top to bottom here read as side by
-                    // side to the viewer.
-                    val player: @Composable (PlaylistRunner, Modifier) -> Unit = { runner, modifier ->
-                        GaplessPlayer(
-                            modifier = modifier,
-                            controller = runner.controller,
-                            rotation = rotation,
-                            videoConfig = videoConfig,
-                        )
-                    }
-                    if (sideways) {
-                        Column(Modifier.fillMaxSize()) {
-                            runners.forEach { player(it, Modifier.weight(1f).fillMaxWidth()) }
-                        }
-                    } else {
-                        Row(Modifier.fillMaxSize()) {
-                            runners.forEach { player(it, Modifier.weight(1f).fillMaxHeight()) }
-                        }
-                    }
+                    GaplessPlayer(
+                        modifier = Modifier.fillMaxSize(),
+                        controller = controller,
+                        rotation = rotation,
+                        videoConfig = videoConfig,
+                        layerKinds = kinds2?.let { mapOf(1 to it) } ?: emptyMap(),
+                    )
                     if (showClock) DeviceClock()
                 }
             }
@@ -229,7 +261,7 @@ class PlayerActivity : ComponentActivity() {
     ): List<SampleItem> {
         val ids = intent.getStringExtra(idsExtra)?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
         if (ids != null) {
-            manifest.items(ids, volume, allowUhd)?.let {
+            manifest.items(ids, volume, allowUhd, intent.getBooleanExtra(EXTRA_RTSP_TCP, false))?.let {
                 Log.d(TAG, "Playlist $idsExtra: ${it.map { item -> item.asset.id }}")
                 return it
             }

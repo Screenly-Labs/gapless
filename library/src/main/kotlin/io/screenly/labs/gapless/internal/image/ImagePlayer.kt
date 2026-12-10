@@ -14,6 +14,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -26,7 +27,9 @@ import coil3.gif.repeatCount
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
+import io.screenly.labs.gapless.GaplessPlacement
 import io.screenly.labs.gapless.internal.Framing
+import io.screenly.labs.gapless.internal.placed
 import java.util.UUID
 
 /**
@@ -100,7 +103,8 @@ private fun ImageSlot(
     val context = LocalPlatformContext.current
     val active by rememberUpdatedState(isActive)
     val animationEnded by rememberUpdatedState(onAnimationEnd)
-    val loadedSlot = slot?.takeIf { it.loaded }
+    // Without its framing, so moving an image on screen doesn't load it again.
+    val loadedSlot = slot?.takeIf { it.loaded }?.copy(framing = Framing())
     val animation = remember(loadedSlot) { SlotAnimation() }
     val request = remember(loadedSlot, context) {
         loadedSlot?.let { s ->
@@ -126,11 +130,12 @@ private fun ImageSlot(
 
     Box(
         modifier = Modifier
-            .fillMaxSize()
+            .placed(slot?.framing?.placement ?: GaplessPlacement.Full)
             .graphicsLayer {
                 alpha = if (isActive) 1f else 0f
             }
-            .background(Color(slot?.framing?.backgroundColor ?: Framing.BLACK)),
+            .background(Color(slot?.framing?.backgroundColor ?: Framing.BLACK))
+            .clipToBounds(),
         contentAlignment = Alignment.Center
     ) {
         // Coil compares requests by what they load, so a request for the image the slot showed

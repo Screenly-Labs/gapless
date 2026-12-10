@@ -1,5 +1,6 @@
 package io.screenly.labs.gapless.internal
 
+import io.screenly.labs.gapless.GaplessPlacement
 import java.util.UUID
 
 internal sealed class PlaybackItem {
@@ -22,6 +23,8 @@ internal sealed class PlaybackItem {
         val framing: Framing = Framing(),
         /** Sent with every request for the clip: the file, or a stream's manifest and segments. */
         val requestHeaders: Map<String, String> = emptyMap(),
+        /** An RTSP stream's video comes over TCP from the start, with no attempt at UDP first. */
+        val rtspOverTcp: Boolean = false,
     ) : PlaybackItem() {
         /** Set at play time when the host gave a start time; null plays unanchored. */
         @Volatile var timeline: VideoTimeline? = null

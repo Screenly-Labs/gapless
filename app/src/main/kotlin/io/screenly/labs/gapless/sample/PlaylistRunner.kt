@@ -10,20 +10,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Loops [items] on its own [controller]: each asset is staged as the previous one starts, and
+ * Loops [items] in one layer of [controller]: each asset is staged as the previous one starts, and
  * cut to when its slot runs out. Failed assets are skipped after a short pause.
  *
- * @param name Prefixed to every log line, so the players in split-screen mode can be told apart.
+ * @param name Prefixed to every log line, so the layers in split-screen mode can be told apart.
+ * @param layer The layer [items] play in. Only that layer's events move this schedule.
  */
 class PlaylistRunner(
     private val scope: CoroutineScope,
     private val name: String,
     private val items: List<SampleItem>,
+    val controller: GaplessController = GaplessController(scope = scope, preloadMs = 3_000),
+    private val layer: Int = 0,
 ) {
     private val assets = items.map { it.asset }
     private val durations = items.associate { it.asset.id to it.durationMs }
-
-    val controller = GaplessController(scope = scope, preloadMs = 3_000)
 
     private var index = 0
     private var timerJob: Job? = null
@@ -43,6 +44,7 @@ class PlaylistRunner(
     }
 
     private fun onEvent(event: GaplessEvent) {
+        if (event.asset.layer != layer) return
         when (event) {
             is GaplessEvent.Started -> {
                 log(
@@ -96,6 +98,17 @@ class PlaylistRunner(
             playNext()
         }
     }
+
+    private val GaplessEvent.asset: GaplessAsset
+        get() = when (this) {
+            is GaplessEvent.Started -> asset
+            is GaplessEvent.Ended -> asset
+            is GaplessEvent.Completed -> asset
+            is GaplessEvent.PlaybackError -> asset
+            is GaplessEvent.Preloading -> asset
+            is GaplessEvent.PreloadMissed -> asset
+            is GaplessEvent.PreloadError -> asset
+        }
 
     private val prefix = if (name.isEmpty()) "" else "[$name] "
 

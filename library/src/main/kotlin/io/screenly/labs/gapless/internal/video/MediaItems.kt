@@ -11,6 +11,11 @@ import io.screenly.labs.gapless.internal.PlaybackItem
  * streams (HLS, DASH, SmoothStreaming, RTSP) are routed to the right media source even when the
  * URL has no telling extension.
  */
+/** Whether [item] is an RTSP stream, by its address or its declared type. */
+internal fun isRtsp(item: PlaybackItem.Video): Boolean =
+    item.uri.startsWith("rtsp:", ignoreCase = true) || item.uri.startsWith("rtsps:", ignoreCase = true) ||
+        item.mimeType?.substringBefore(';')?.trim().equals("application/x-rtsp", ignoreCase = true)
+
 internal fun buildMediaItem(item: PlaybackItem.Video): MediaItem =
     MediaItem.Builder()
         .setUri(item.uri)
