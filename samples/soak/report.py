@@ -4,9 +4,13 @@
     python3 samples/soak/report.py soak-20261122-2110
 
 Reads samples.csv, logcat.txt and events.txt from the run directory and the asset list from the
-sample app's samples.json, and prints a Markdown summary: restarts and reboots, playback events
-per asset, unexpected errors, the hold at each video cut, and how memory, threads and open files
-moved over the run.
+sample app's samples.json, and prints a Markdown summary: the mode the run was in, restarts and
+reboots, playback events per asset, unexpected errors, what the video engine had to do (hard cuts,
+decoders taken or refused, retries, stalls), the hold at each video cut, and how memory, threads
+and open files moved over the run.
+
+With two layers the sample app names the layer in front of each line ("[left] Started: ..."). The
+counts add the layers up, and the hold at a cut is worked out inside each layer.
 """
 
 import csv
@@ -24,6 +28,24 @@ WARMUP_S = 600  # Memory trends skip the first ten minutes, while caches fill.
 
 LINE = re.compile(r"^(\d\d-\d\d) (\d\d:\d\d:\d\d\.\d+) ([VDIWEF])/([^(]+)\(\s*(\d+)\): (.*)$")
 STARTED = re.compile(r"Started: (\S+) \[[^\]]+\], began (-?\d+)ms before this event")
+LAYER = re.compile(r"^\[(\w+)\] (.*)$")  # "[left] Started: ..." with two layers
+SLOT_ERROR = re.compile(r"^Slot \d+ \(([^)]*)\): (ERROR_CODE_\w+)")
+LIMIT = re.compile(r"^DecoderLimitReached: (\S+), limit (\d+), (not played|played over the limit)")
+OVER_LIMIT_ERROR = "No video decoder is free"  # the error that follows a clip refused by the limit
+
+# What the video engine logs when it has to do something about the device. (text in the line, label)
+ENGINE_EVENTS = [
+    ("trying hard cuts", "Second decoder failed to open; hard cuts on trial"),
+    ("keeping hard cuts", "Confirmed the device can't run two decoders; hard cuts kept"),
+    ("switching to hard cuts", "Playing clip lost its decoder twice in a row; hard cuts kept"),
+    ("next cut is a hard cut", "Playing clip lost its decoder; one hard cut"),
+    ("Back to seamless cuts", "Hard cuts dropped again"),
+    ("decoder given to another zone", "Staged clip's decoder taken by another layer"),
+    ("Playback stalled", "Stalls (clip stopped advancing)"),
+    ("off its timeline; seeking", "Seeks to get back on a timeline"),
+    ("no more speed-ups", "Clips that stalled when sped up"),
+    ("Media3 threw on the playback thread", "Exceptions on a playback thread"),
+]
 
 
 def parse_time(day, clock, year):
@@ -71,10 +93,13 @@ def main():
     off_screen = sum(1 for r in reachable if r.get("on_screen") == "0")
 
     started, errors, preload_errors, missed = Counter(), defaultdict(Counter), defaultdict(Counter), Counter()
-    hard_cuts, crashes, anrs, lmk_kills = 0, [], 0, Counter()
+    crashes, anrs, lmk_kills = [], 0, Counter()
+    engine, retries = Counter(), defaultdict(Counter)
+    over_limit, refused, limit = Counter(), Counter(), None
+    plane = Counter()
     fatal_at = None  # A FATAL EXCEPTION line waiting for the "Process:" line that names the app.
-    starts = []  # (start time, asset id)
-    failures = []  # times of errors, which hold the schedule up on purpose
+    starts = defaultdict(list)  # layer -> (start time, asset id)
+    failures = defaultdict(list)  # layer -> times of errors, which hold the schedule up on purpose
     log_path = os.path.join(run, "logcat.txt")
     for line in open(log_path, errors="replace") if os.path.exists(log_path) else []:
         m = LINE.match(line.rstrip("\n"))
@@ -83,22 +108,45 @@ def main():
         day, clock, level, tag, _, msg = m.groups()
         tag = tag.strip()
         if tag == "GaplessPlayer":
+            layer = ""
+            named = LAYER.match(msg)
+            if named:
+                layer, msg = named.groups()
             s = STARTED.search(msg)
+            lim = LIMIT.match(msg)
             if s:
                 started[s.group(1)] += 1
-                starts.append((parse_time(day, clock, year) - int(s.group(2)) / 1000, s.group(1)))
+                starts[layer].append((parse_time(day, clock, year) - int(s.group(2)) / 1000, s.group(1)))
+            elif lim:
+                limit = int(lim.group(2))
+                (refused if lim.group(3) == "not played" else over_limit)[lim.group(1)] += 1
             elif msg.startswith("Error on "):
-                failures.append(parse_time(day, clock, year))
+                failures[layer].append(parse_time(day, clock, year))
                 aid, _, text = msg[len("Error on "):].partition(": ")
-                errors[aid][text[:80]] += 1
+                # A clip the decoder limit refused is counted there, not as a playback error.
+                if not text.startswith(OVER_LIMIT_ERROR):
+                    errors[aid][text[:80]] += 1
             elif msg.startswith("PreloadError on "):
-                failures.append(parse_time(day, clock, year))
+                failures[layer].append(parse_time(day, clock, year))
                 aid, _, text = msg[len("PreloadError on "):].partition(": ")
                 preload_errors[aid][text[:80]] += 1
             elif msg.startswith("PreloadMissed: "):
                 missed[msg.split()[1]] += 1
-        elif tag == "GaplessVideo" and "trying hard cuts" in msg:
-            hard_cuts += 1
+        elif tag == "GaplessVideo":
+            slot_error = SLOT_ERROR.match(msg)
+            if slot_error:
+                # Every error a player reported, most of which the engine retried without the host
+                # hearing of it. The ones it gave up on are in the playback table as well.
+                retries[slot_error.group(2).replace("ERROR_CODE_", "")][slot_error.group(1)] += 1
+            for text, label in ENGINE_EVENTS:
+                if text in msg:
+                    engine[label] += 1
+                    break
+        elif tag == "vsyncbridge":
+            if "MS_Video_Disp_Open" in msg:
+                plane["opened"] += 1
+            elif "MS_Video_Disp_Close" in msg:
+                plane["closed"] += 1
         elif tag == "AndroidRuntime" and "FATAL EXCEPTION" in msg:
             fatal_at = f"{day} {clock}"
         elif tag == "AndroidRuntime" and fatal_at and msg.startswith("Process: "):
@@ -113,18 +161,30 @@ def main():
 
     # The hold at a video cut: how long after a clip's scheduled end the next one began. Cuts with
     # a failure in between are left out: the schedule waits a second before skipping on purpose.
+    # Each layer runs its own schedule, so a clip is followed by the next start in its own layer.
     holds = []
-    starts.sort()
-    failures.sort()
-    for (t0, a0), (t1, _) in zip(starts, starts[1:]):
-        asset = assets.get(a0)
-        if not asset or a0 in broken or not asset["mimeType"].startswith("video/"):
-            continue
-        if any(t0 < f < t1 for f in failures):
-            continue
-        hold = (t1 - t0) * 1000 - asset["durationMs"]
-        if -500 < hold < 60_000:  # Outside that, playback was interrupted, not cut.
-            holds.append(hold)
+    for layer, layer_starts in starts.items():
+        layer_starts.sort()
+        layer_failures = sorted(failures[layer])
+        for (t0, a0), (t1, _) in zip(layer_starts, layer_starts[1:]):
+            asset = assets.get(a0)
+            if not asset or a0 in broken or not asset["mimeType"].startswith("video/"):
+                continue
+            if any(t0 < f < t1 for f in layer_failures):
+                continue
+            hold = (t1 - t0) * 1000 - asset["durationMs"]
+            if -500 < hold < 60_000:  # Outside that, playback was interrupted, not cut.
+                holds.append(hold)
+
+    # How the app was launched, from the script's own first line.
+    mode = None
+    events = os.path.join(run, "events.txt")
+    if os.path.exists(events):
+        for l in open(events):
+            m = re.search(r"soak start: .*?device (\S+), playlist (\S+), extras: (.*)$", l.strip())
+            if m:
+                mode = m.groups()
+                break
 
     hours = (int(rows[-1]["time"]) - int(rows[0]["time"])) / 3600 if len(rows) > 1 else 0
     out = []
@@ -133,6 +193,12 @@ def main():
     p("")
     p(f"{hours:.1f} hours, {len(rows)} samples, {sum(started.values())} assets started.")
     p("")
+    if mode:
+        device, playlist, extras = mode
+        layers = sorted(l for l in starts if l)
+        p(f"Device `{device}`, playlist `{playlist}`, launched with `{extras or 'no extras'}`"
+          + (f". Layers: {', '.join(layers)}." if layers else "."))
+        p("")
     p("## Stability")
     p("")
     p(f"- Device reboots: {reboots}")
@@ -142,8 +208,6 @@ def main():
     p(f"- Crashes (FATAL EXCEPTION): {len(crashes)}" + (f", at {', '.join(crashes[:10])}" if crashes else ""))
     p(f"- ANRs: {anrs}; low-memory kills of the player process: {lmk_kills['player']}, "
       f"of the main process (launcher and watchdog): {lmk_kills['main']}")
-    p(f"- Switches to hard cuts: {hard_cuts}")
-    events = os.path.join(run, "events.txt")
     if os.path.exists(events):
         notable = [l.strip() for l in open(events) if "relaunch" in l or "unreachable" in l]
         if notable:
@@ -168,6 +232,28 @@ def main():
                 p(f"- `{aid}` x{n}: {text}")
     else:
         p("No errors on working assets.")
+    p("")
+
+    p("## Video engine")
+    p("")
+    if engine:
+        for _, label in ENGINE_EVENTS:
+            if engine[label]:
+                p(f"- {label}: {engine[label]}")
+    else:
+        p("- No hard cuts, lost decoders, stalls or timeline seeks.")
+    if retries:
+        p("- Errors a player reported, most of them retried without the host hearing of it:")
+        for code, by_asset in sorted(retries.items(), key=lambda kv: -sum(kv[1].values())):
+            top = ", ".join(f"`{a}` x{n}" for a, n in by_asset.most_common(3))
+            p(f"  - {code}: {sum(by_asset.values())} ({top})")
+    if over_limit or refused:
+        p(f"- Decoder limit of {limit}: {sum(over_limit.values())} clips played over it, "
+          f"{sum(refused.values())} refused"
+          + (f" ({', '.join(f'`{a}` x{n}' for a, n in refused.most_common(3))})" if refused else ""))
+    if plane:
+        p(f"- Hardware video plane (MediaTek TVs): opened {plane['opened']}, closed {plane['closed']}. "
+          "A close at a cut shows as a black blink; see docs/surfaceview-cuts.md.")
     p("")
 
     if holds:
