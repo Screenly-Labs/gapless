@@ -210,6 +210,33 @@ SOAK_EXTRAS="--ef volume 0 --ez surface true --ei layers 2 --ei decoders 2" samp
 
 With two layers the counts add both layers up, and the hold at a cut is measured inside each layer. The script grants the app permission to draw over other apps, so its watchdog can reopen the player after a kill. The computer has to stay on and on the device's network for the whole run.
 
+## Checking a device
+
+`check/check.sh` answers whether the library works on a device. It builds and installs the sample app, plays it in a fixed set of modes for a few minutes each, and prints a pass or fail report:
+
+```sh
+samples/check/check.sh quick     # about 6 minutes
+samples/check/check.sh normal    # about 30 minutes
+```
+
+The quick check plays the `soak` playlist on TextureViews and then on SurfaceViews. The normal check runs both for longer and adds sound, one-second clips back to back, two layers, two layers on SurfaceViews sharing two decoders, and layout changes. Each scenario is a short run of `soak/soak.sh`, so its folder holds the same `summary.md` and `logcat.txt`, and the report names the playlist and extras to run it again for longer.
+
+A scenario fails on a crash, an ANR, the app killed or restarted, an error on a working asset, a stalled clip, or nothing playing. It gets a warning for what a device may not manage: hard cuts, cuts more than half a second late, clips over the decoder limit. The logs don't show what the picture looked like, so a pass still wants a person watching a few cuts, or a recording:
+
+```sh
+samples/check/record.sh 30
+```
+
+That records the screen for 30 seconds and writes a strip of twelve frames around each cut (it needs `ffmpeg`). Recording loads the device, and one short of memory may kill the app while it runs.
+
+For two devices playing in step, `check/sync.sh` starts both, collects their logs and runs `sync/compare.py`, the second layer included:
+
+```sh
+samples/check/sync.sh <leader serial> <follower serial> 90 --es playlist mixed --ef volume 0
+```
+
+Set `ANDROID_SERIAL` to pick the device for `check.sh` and `record.sh`. With Claude Code, the `device-test` skill in `.claude/skills/` runs these and reads the results.
+
 ## Regenerating
 
 You need ffmpeg with libx264, libx265, libvpx-vp9, libsvtav1, libopus and libmp3lame (Homebrew's `ffmpeg` has them all), and Pillow:

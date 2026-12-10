@@ -36,7 +36,8 @@ secrets.properties
 
 # Claude
 
-.claude
+.claude/*
+!.claude/skills/
 # Python venv for samples/generate.py
 .venv/
 

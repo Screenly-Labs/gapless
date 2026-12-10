@@ -65,10 +65,8 @@ def slope_per_hour(points):
     return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den * 3600
 
 
-def main():
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    run = sys.argv[1]
+def summarize(run):
+    """Returns the Markdown summary of a run and its figures as a dict, for samples/check."""
     manifest = json.load(open(MANIFEST))
     assets = {a["id"]: a for a in manifest["assets"]}
     broken = {a["id"] for a in manifest["assets"] if a.get("broken")}
@@ -256,9 +254,9 @@ def main():
           "A close at a cut shows as a black blink; see docs/surfaceview-cuts.md.")
     p("")
 
+    holds.sort()
+    q = lambda f: holds[min(len(holds) - 1, int(f * len(holds)))]
     if holds:
-        holds.sort()
-        q = lambda f: holds[min(len(holds) - 1, int(f * len(holds)))]
         p("## Hold at video cuts")
         p("")
         p(f"{len(holds)} cuts: median {q(0.5):.0f} ms, 95th percentile {q(0.95):.0f} ms, "
@@ -295,7 +293,28 @@ def main():
     if usage:
         p("")
         p(f"Player CPU: average {statistics.fmean(usage):.0f}% of one core, highest interval {max(usage):.0f}%.")
-    print("\n".join(out))
+    mb = lambda col, pick: (pick(float(r[col]) for r in rows if r.get(col)) / 1024
+                            if any(r.get(col) for r in rows) else None)
+    facts = dict(
+        hours=hours, started=sum(started.values()), reboots=reboots, restarts=restarts,
+        unreachable=unreachable, no_player=no_player, off_screen=off_screen,
+        crashes=len(crashes), anrs=anrs, kills=sum(lmk_kills.values()),
+        unexpected=sum(sum(c.values()) for c in unexpected.values()),
+        missed=sum(missed.values()), engine=dict(engine),
+        retried=sum(sum(c.values()) for c in retries.values()),
+        over_limit=sum(over_limit.values()), refused=sum(refused.values()),
+        plane_closed=plane["closed"],
+        cuts=len(holds), hold_median=q(0.5) if holds else None, hold_p95=q(0.95) if holds else None,
+        hold_worst=holds[-1] if holds else None,
+        peak_memory_mb=mb("pss_kb", max), least_free_memory_mb=mb("memavail_kb", min),
+    )
+    return "\n".join(out), facts
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    print(summarize(sys.argv[1])[0])
 
 
 if __name__ == "__main__":

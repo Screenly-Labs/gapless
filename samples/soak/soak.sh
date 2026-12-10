@@ -80,7 +80,9 @@ while [ "$(date +%s)" -lt "$END" ]; do
     memavail=$(echo "$mem" | awk '/MemAvailable/{print $2}')
     swapfree=$(echo "$mem" | awk '/SwapFree/{print $2}')
     load=$($A shell cat /proc/loadavg | awk '{print $1}')
-    hal=$($A shell 'grep VmRSS /proc/$(pidof android.hardware.media.c2@1.1-mediatek)/status' 2>/dev/null | awk '{print $2}')
+    # The hardware codec service: Codec2 on newer devices, OMX on older ones, named per vendor.
+    hal=$($A shell 'for p in $(pgrep -f "android.hardware.media.(c2|omx)"); do grep VmRSS /proc/$p/status; done' \
+        2>/dev/null | awk '{s+=$2} END{if (NR) print s}')
     sw=$($A shell 'grep VmRSS /proc/$(pidof media.swcodec)/status' 2>/dev/null | awk '{print $2}')
     # The WebView renderer runs in its own process. RAM plus swap, since a hung one swaps out.
     renderer=$($A shell 'for p in $(pgrep -f webview:sandboxed_process); do grep -hE "VmRSS|VmSwap" /proc/$p/status; done' \
