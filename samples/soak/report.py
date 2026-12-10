@@ -195,9 +195,11 @@ def summarize(run):
     for layer, layer_starts in starts.items():
         layer_starts.sort()
         layer_failures = sorted(failures[layer])
-        for (t0, a0), (t1, _) in zip(layer_starts, layer_starts[1:]):
+        for (t0, a0), (t1, a1) in zip(layer_starts, layer_starts[1:]):
             asset = assets.get(a0)
-            if not asset or a0 in broken or not asset["mimeType"].startswith("video/"):
+            # A cut into a broken asset says nothing about cuts: a clip that fails as it starts is
+            # retried first, which holds the cut up.
+            if not asset or a0 in broken or a1 in broken or not asset["mimeType"].startswith("video/"):
                 continue
             if any(t0 < f < t1 for f in layer_failures):
                 continue
