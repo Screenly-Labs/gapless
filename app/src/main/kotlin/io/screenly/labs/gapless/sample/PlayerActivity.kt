@@ -195,6 +195,8 @@ class PlayerActivity : ComponentActivity() {
                         videoConfig = videoConfig,
                         layerKinds = kinds2?.let { mapOf(1 to it) } ?: emptyMap(),
                     )
+                    // The library falls back to TextureView when the player is rotated.
+                    VideoPathLabel(controller, layers, surfaceView = videoConfig.surfaceView && rotation == GaplessRotation.Deg0)
                     if (showClock) DeviceClock()
                 }
             }
@@ -259,6 +261,7 @@ class PlayerActivity : ComponentActivity() {
                         controller = runner.controller,
                         videoConfig = videoConfig,
                     )
+                    VideoPathLabel(runner.controller, layers, surfaceView = videoConfig.surfaceView)
                     if (showClock) SharedClock(sync, runner)
                 }
             }
@@ -320,6 +323,32 @@ private fun SharedClock(sync: ClockSync, runner: SyncedRunner) {
             text = "shared %d:%02d.%03d\n%s".format(ms / 60_000 % 60, ms / 1000 % 60, ms % 1000, status),
             color = Color.White,
             fontSize = 28.sp,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier
+                .padding(16.dp)
+                .background(Color.Black.copy(alpha = 0.7f))
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+    }
+}
+
+/**
+ * Which view video is drawn on, shown in the top right corner while a video is on screen in any
+ * layer, so a photo or a recording of the screen says which path it shows.
+ */
+@Composable
+private fun VideoPathLabel(controller: GaplessController, layers: Int, surfaceView: Boolean) {
+    var showingVideo = false
+    for (layer in 0 until layers) {
+        val state by controller.currentState(layer).collectAsState()
+        if (state?.asset is GaplessAsset.Video) showingVideo = true
+    }
+    if (!showingVideo) return
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
+        Text(
+            text = if (surfaceView) "SurfaceView" else "TextureView",
+            color = Color.White,
+            fontSize = 24.sp,
             fontFamily = FontFamily.Monospace,
             modifier = Modifier
                 .padding(16.dp)
