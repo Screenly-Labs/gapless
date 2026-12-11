@@ -102,6 +102,9 @@ internal class DualVideoStateMachine(
     /** Slots holding an item whose decoder is opened only at the cut (a hard cut). */
     private val deferred = BooleanArray(2)
 
+    /** Why each deferred slot's cut is a hard cut, logged at the cut for the soak report. */
+    private val hardCutReason = arrayOfNulls<String>(2)
+
     /** Per slot: the request headers of the clip loaded there. Read on the loading threads. */
     private val requestHeaders = AtomicReferenceArray(arrayOf<Map<String, String>>(emptyMap(), emptyMap()))
 
@@ -446,6 +449,11 @@ internal class DualVideoStateMachine(
         if (heldBack || (hardCuts.on && behindAnother) || !leases.acquire(slot, playing = !behindAnother)) {
             // Reported ready so the cut is not held up; play() opens the decoder once the
             // outgoing clip has let go of its own.
+            hardCutReason[slot] = when {
+                heldBack -> "another clip above 1080p holds a decoder"
+                hardCuts.on -> "hard cuts are on"
+                else -> "decoder limit"
+            }
             sizing[slot] = heldBack && large[slot] == null
             deferred[slot] = true
             setReady(slot, true)
@@ -474,7 +482,7 @@ internal class DualVideoStateMachine(
         if (deferred[slot] || slot == pendingFlip || large[slot] != true) return
         if (guard.hasRoom(largeHolders[slot])) return
         Log.w(VIDEO_TAG, "Slot $slot (${items[slot]?.assetId}): another clip above 1080p holds a decoder; its cut will be a hard cut")
-        park(slot)
+        park(slot, "another clip above 1080p holds a decoder")
     }
 
     /**
@@ -510,7 +518,8 @@ internal class DualVideoStateMachine(
      * its media item for that later prepare(). Bumping the generation drops any retry still queued
      * for it, which would reopen a decoder.
      */
-    private fun park(slot: Int) {
+    private fun park(slot: Int, reason: String) {
+        hardCutReason[slot] = reason
         players[slot].stop()
         slotGeneration[slot]++
         retries.reset(slot)
@@ -527,7 +536,7 @@ internal class DualVideoStateMachine(
     private fun onDecoderRevoked(slot: Int) {
         if (items[slot] == null) return
         Log.w(VIDEO_TAG, "Slot $slot (${items[slot]?.assetId}): decoder given to another zone; its cut will be a hard cut")
-        park(slot)
+        park(slot, "decoder given to another layer")
     }
 
     // --- Cutting to a clip ---
@@ -668,6 +677,9 @@ internal class DualVideoStateMachine(
      * into view with this cut, and the outgoing slot's layout is that of a clip long gone.
      */
     private fun hardCut(from: Int, to: Int, item: PlaybackItem.Video, replacesClip: Boolean) {
+        // One line per hard cut, read by samples/soak/report.py.
+        Log.i(VIDEO_TAG, "Slot $to (${item.assetId}): hard cut: ${hardCutReason[to] ?: "unknown"}")
+        hardCutReason[to] = null
         deferred[to] = false
         sizing[to] = false
         setReady(to, false)
@@ -750,7 +762,7 @@ internal class DualVideoStateMachine(
         if (slot != currentSlot && items[currentSlot] != null) {
             Log.w(VIDEO_TAG, "Slot $slot (${items[slot]?.assetId}): staged decoder drew nothing in ${seconds}s")
             hardCuts.onStagedDecoderFailed(items[slot]?.playbackId)
-            park(slot)
+            park(slot, "staged decoder drew nothing")
         } else {
             onStall(slot, "Video decoder drew nothing in ${seconds}s")
         }
@@ -1044,7 +1056,7 @@ internal class DualVideoStateMachine(
             hardCuts.onPlayingDecoderLost()
         }
         // Its player is idle after the error, or is stopped here.
-        park(staged)
+        park(staged, if (staged == failedSlot) "staged decoder failed" else "playing clip lost its decoder")
         // If the clip on screen was the one that lost out, it can have the decoder back now.
         if (failedSlot == currentSlot) retries.schedule(failedSlot)
         return true
