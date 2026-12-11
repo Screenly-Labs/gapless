@@ -18,6 +18,9 @@ Don't run two tests on one device at once, and don't start a test on a device an
 
 ## Which test
 
+Start with the on-device tests in `library/src/androidTest` (see `docs/device-tests.md`): about two minutes, a plain pass or fail on whether clips start, end and survive a rebuild. Run them after any change to the library. The tests below measure how well it plays, and take longer.
+
+
 | Test | Time | Answers | Command |
 | --- | --- | --- | --- |
 | Quick | 6 min | Does the library play on this device at all, on textures and on surfaces? | `samples/check/check.sh quick` |
