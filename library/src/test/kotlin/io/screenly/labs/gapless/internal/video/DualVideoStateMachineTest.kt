@@ -1254,10 +1254,14 @@ class DualVideoStateMachineTest {
         pa.position = 1_000
 
         engine.play(b)
-        pa.releaseFrame()
-        idle(10)
 
         assertEquals(1, pa.nextSeeks)
+        assertFalse("it waits paused for its first frame", pa.mock.playWhenReady)
+        pa.ready()
+        pa.firstFrame()
+        idle(50)
+        assertTrue(pa.mock.playWhenReady)
+        repeat(4) { pa.releaseFrame(); idle(20) }
         assertEquals(b.playbackId, starts.last().first)
         assertTrue("a clip cut short isn't reported as completed", completions.isEmpty())
     }

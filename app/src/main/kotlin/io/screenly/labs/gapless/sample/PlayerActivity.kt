@@ -64,6 +64,8 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_FALLBACK = "fallback"
         const val EXTRA_DECODERS = "decoders"
         const val EXTRA_REUSE = "reuse"
+        const val EXTRA_TRIGGER = "trigger"
+        val TRIGGER_POINTS_MS = listOf(1_500L, 3_200L, 4_700L, 2_300L, 5_700L, 3_900L)
         const val EXTRA_REJECT_OVER_LIMIT = "rejectOverLimit"
         const val EXTRA_ROTATION = "rotation"
         const val EXTRA_PLAYLIST2 = "playlist2"
@@ -129,7 +131,9 @@ class PlayerActivity : ComponentActivity() {
         val layoutMode = intent.getBooleanExtra(EXTRA_LAYOUTS, false)
         val runners = if (layoutMode) emptyList() else buildList {
             if (layers == 1) {
-                add(PlaylistRunner(lifecycleScope, "", first, controller))
+                // Cuts at points through each clip, as a button would, instead of at its end.
+                val triggers = if (intent.getBooleanExtra(EXTRA_TRIGGER, false)) TRIGGER_POINTS_MS else emptyList()
+                add(PlaylistRunner(lifecycleScope, "", first, controller, triggerAtMs = triggers))
             } else {
                 val left = GaplessPlacement(x = 0f, y = 0f, width = 0.5f, height = 1f)
                 val right = GaplessPlacement(x = 0.5f, y = 0f, width = 0.5f, height = 1f)

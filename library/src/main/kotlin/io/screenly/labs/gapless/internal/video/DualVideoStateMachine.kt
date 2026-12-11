@@ -148,6 +148,10 @@ internal class DualVideoStateMachine(
     // whether it can be queued behind the clip on screen; see onTracksChanged.
     private var probing: PlaybackItem.Video? = null
 
+    // The clip on screen was cut to by a seek on its own player, and waits paused for its first
+    // frame; see onFirstFrame.
+    private var seekHold = false
+
     // Per slot: a clip cut away from on a shared SurfaceView, paused until its slot is cleared.
     private val holding = BooleanArray(2)
 
@@ -368,6 +372,7 @@ internal class DualVideoStateMachine(
             queued = null
             queuedPlayed = false
             playedOnto = null
+            seekHold = false
         }
         slotGeneration[slot]++
         retries.reset(slot)
@@ -517,6 +522,7 @@ internal class DualVideoStateMachine(
             return
         }
         playedOnto = null
+        seekHold = false
         // Played before its formats were read: it is opened at the cut, as a parked clip is.
         probing = null
         if (queued?.playbackId == item.playbackId && !retired) {
@@ -579,16 +585,32 @@ internal class DualVideoStateMachine(
      * the same decoder. [onMediaItemTransition] takes it from there.
      */
     private fun playQueued() {
-        val p = players[currentSlot]
+        val slot = currentSlot
+        val p = players[slot]
         queuedPlayed = true
         val remaining = if (p.duration == C.TIME_UNSET) Long.MAX_VALUE else p.duration - p.currentPosition
-        if (remaining > QUEUE_WAIT_MS) p.seekToNextMediaItem()
-        p.playWhenReady = true
+        if (remaining <= QUEUE_WAIT_MS) {
+            p.playWhenReady = true
+            return
+        }
+        // The seek flushes the decoder, which starts on the new clip from its first keyframe.
+        // Playing, its clock would run meanwhile and its first frames be skipped: it waits paused
+        // on its first frame, as a hard cut's clip does.
+        seekHold = true
+        p.playWhenReady = false
+        lastFrameAt[slot].set(0L)
+        decoderOpenedAt[slot] = SystemClock.elapsedRealtime()
+        p.seekToNextMediaItem()
+        watchFirstFrame(slot)
     }
 
     /** The start of [item], now playing in [slot], is to be reported, and its timeline kept. */
     private fun expectQueuedStart(slot: Int, item: PlaybackItem.Video) {
-        starts.expect(slot, item.playbackId, afterReady = false)
+        if (seekHold) {
+            starts.expect(slot, item.playbackId, afterReady = true, afterShown = surfaces.drawnByApp)
+        } else {
+            starts.expect(slot, item.playbackId, afterReady = false)
+        }
         if (item.timeline != null) timeline.start(slot) else timeline.stop()
     }
 
@@ -722,6 +744,16 @@ internal class DualVideoStateMachine(
         // A clip with no audio track to open can stay ready all through its hard cut, and then no
         // change of state follows to start the watch for its first moving frame.
         if (players[slot].playbackState == Player.STATE_READY) starts.onReady(slot)
+        if (seekHold && slot == currentSlot) {
+            seekHold = false
+            val generation = slotGeneration[slot]
+            surfaces.afterShown(slot) {
+                if (!released && slotGeneration[slot] == generation && slot == currentSlot) {
+                    players[slot].playWhenReady = true
+                }
+            }
+            return
+        }
         if (slot != pendingFlip) return
         pendingFlip = -1
         val generation = slotGeneration[slot]
@@ -775,6 +807,7 @@ internal class DualVideoStateMachine(
             queued = null
             queuedPlayed = false
             playedOnto = null
+            seekHold = false
         }
         slotGeneration[slot]++
         items[slot] = null
@@ -856,6 +889,7 @@ internal class DualVideoStateMachine(
         queuedPlayed = false
         playedOnto = null
         probing = null
+        seekHold = false
         forgetCut()
         releaseSlot(0)
         releaseSlot(1)

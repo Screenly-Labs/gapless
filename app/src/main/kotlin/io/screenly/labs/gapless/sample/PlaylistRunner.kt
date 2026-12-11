@@ -15,6 +15,8 @@ import kotlinx.coroutines.launch
  *
  * @param name Prefixed to every log line, so the layers in split-screen mode can be told apart.
  * @param layer The layer [items] play in. Only that layer's events move this schedule.
+ * @param triggerAtMs Cut to the next asset this far into each one instead of at the end of its
+ *   slot, taking the values in turn, as a button or sensor would. Empty for the schedule.
  */
 class PlaylistRunner(
     private val scope: CoroutineScope,
@@ -22,7 +24,9 @@ class PlaylistRunner(
     private val items: List<SampleItem>,
     val controller: GaplessController = GaplessController(scope = scope, preloadMs = 3_000),
     private val layer: Int = 0,
+    private val triggerAtMs: List<Long> = emptyList(),
 ) {
+    private var triggers = 0
     private val assets = items.map { it.asset }
     private val durations = items.associate { it.asset.id to it.durationMs }
 
@@ -56,7 +60,8 @@ class PlaylistRunner(
                 controller.prepareNext(assets[index % assets.size])
                 // Count from when it really started, not from when the event arrived.
                 val elapsed = System.currentTimeMillis() - event.timestamp
-                val duration = durations[event.asset.id] ?: return
+                val duration = triggerAtMs.takeIf { it.isNotEmpty() }?.let { it[triggers++ % it.size] }
+                    ?: durations[event.asset.id] ?: return
                 timerJob = scope.launch {
                     delay(duration - elapsed)
                     playNext()

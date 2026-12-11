@@ -576,6 +576,20 @@ Measured on TextureViews, two H.264 1080p30 clips in turn, frames lost per clip:
 With `reuseDecoder` the picture held for one frame at each of those cuts, and the new clip began at its first
 frame.
 
+A `play()` that comes well before the clip on screen ends, from a button, a sensor or a message, cuts by a
+seek on the same decoder. The decoder has to start on the new clip from its first keyframe, so the last
+frame holds a little longer than with a second decoder, and the new clip waits on its first frame until it's
+shown. A `play()` within the last half second waits for the end and plays on. Triggered cuts with two
+H.264 1080p30 clips, on TextureViews:
+
+| Device | Freeze, default | Freeze, `reuseDecoder` |
+| --- | --- | --- |
+| TCL TV (MediaTek, Android 14) | 54 to 105 ms | 41 to 82 ms |
+| Xiaomi TV Stick 4K (Amlogic, Android 11) | 26 to 64 ms | 85 to 134 ms |
+
+For a screen driven mostly by triggers, the default mode cuts sooner and as cleanly; `reuseDecoder` suits
+scheduled playlists, where the next clip starts as the last one ends.
+
 Streams (HLS, DASH, RTSP), clips with other request headers, a change between sound and muted, and a clip
 prepared after the one on screen ended take the usual way. Images and pages between videos are unaffected.
 
