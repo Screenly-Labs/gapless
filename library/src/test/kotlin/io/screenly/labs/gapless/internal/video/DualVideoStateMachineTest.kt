@@ -6,11 +6,14 @@ import android.view.TextureView
 import android.view.View
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
@@ -72,8 +75,9 @@ class DualVideoStateMachineTest {
         config: GaplessVideoConfig = GaplessVideoConfig(),
         budget: DecoderBudget? = null,
         surfaceView: Boolean = false,
+        largeGuard: LargeVideoGuard? = null,
     ) {
-        engine = DualVideoStateMachine(ApplicationProvider.getApplicationContext(), config, budget, surfaceView) { _, _, headers, _ ->
+        engine = DualVideoStateMachine(ApplicationProvider.getApplicationContext(), config, budget, surfaceView, largeGuard) { _, _, headers, _ ->
             FakePlayer().also { it.requestHeaders = headers; fakes += it }.mock
         }
         engine.onErrorCallback = { errors += it }
@@ -504,6 +508,206 @@ class DualVideoStateMachineTest {
         val c = video("c")
         engine.prepare(c)
         assertNotSame("the next clip is staged off screen", view, playerOf(c).textureView)
+    }
+
+    // --- Video memory: clips above 1080p, and decoders that draw nothing ---
+
+    private val uhd = ContentSize(3840f, 2160f)
+    private val fullHd = ContentSize(1920f, 1080f)
+
+    @Test
+    fun `a clip above 1080p is parked behind another one, and a 1080p clip is not`() {
+        start(largeGuard = LargeVideoGuard(1))
+        playFirst(video("a", size = uhd))
+
+        val b = video("b", size = uhd)
+        engine.prepare(b)
+        assertEquals("only its source is opened", 1, playerOf(b).opensAhead)
+        assertEquals(0, playerOf(b).prepares)
+        assertTrue("its cut is not held up", engine.isNextReady)
+
+        val c = video("c", size = fullHd)
+        engine.prepare(c)
+        assertEquals("a 1080p clip gets its decoder", 1, playerOf(c).prepares)
+    }
+
+    @Test
+    fun `without the guard two clips above 1080p both get a decoder`() {
+        start()
+        playFirst(video("a", size = uhd))
+        val b = video("b", size = uhd)
+        engine.prepare(b)
+        assertEquals(1, playerOf(b).prepares)
+    }
+
+    @Test
+    fun `a clip of unknown size behind a large one gets its decoder once it is known to be 1080p`() {
+        start(largeGuard = LargeVideoGuard(1))
+        playFirst(video("a", size = uhd))
+
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+        assertEquals("opened without a decoder to read its size", 1, pb.opensAhead)
+        assertEquals(0, pb.prepares)
+
+        pb.videoTrack(1920, 1080)
+        assertFalse("its video is turned on, which opens the decoder", pb.videoOff)
+        assertFalse("ready again once it draws", engine.isNextReady)
+    }
+
+    @Test
+    fun `a clip of unknown size behind a large one stays parked when it is large too`() {
+        start(largeGuard = LargeVideoGuard(1))
+        playFirst(video("a", size = uhd))
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+
+        pb.videoTrack(3840, 2160)
+        assertTrue(pb.videoOff)
+        assertTrue(engine.isNextReady)
+    }
+
+    @Test
+    fun `a staged large clip is parked when another layer's clip takes a large decoder`() {
+        val guard = LargeVideoGuard(1)
+        start(largeGuard = guard)
+        playFirst(video("a", size = fullHd))
+        val b = video("b", size = uhd)
+        engine.prepare(b)
+        val pb = playerOf(b)
+        assertEquals(1, pb.prepares)
+        val stops = pb.stops
+
+        val other = DualVideoStateMachine(ApplicationProvider.getApplicationContext(), GaplessVideoConfig(), null, false, guard) { _, _, headers, _ ->
+            FakePlayer().also { it.requestHeaders = headers; fakes += it }.mock
+        }.also { otherEngines += it }
+        val x = video("x", size = uhd)
+        other.prepare(x)
+
+        assertEquals("its player is stopped, freeing the decoder", stops + 1, pb.stops)
+        assertTrue("and its source opened again without one", pb.videoOff)
+        assertTrue(engine.isNextReady)
+    }
+
+    @Test
+    fun `a staged decoder that opens and draws nothing is parked, and cuts become hard cuts`() {
+        start()
+        playFirst(video("a"))
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+        val stops = pb.stops
+        pb.decoderOpened()
+
+        idle(4_000)
+        assertEquals(stops, pb.stops)
+        idle(2_100)
+        assertEquals("parked", stops + 1, pb.stops)
+        assertTrue(engine.isNextReady)
+        assertTrue(preloadErrors.isEmpty())
+
+        val prepares = pb.prepares
+        engine.play(b)
+        assertEquals("its decoder opens at its cut, a hard cut", prepares + 1, pb.prepares)
+        assertFalse("held paused until it draws", pb.mock.playWhenReady)
+    }
+
+    @Test
+    fun `the wait for a stream to buffer doesn't count against its decoder`() {
+        start()
+        playFirst(video("a"))
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+
+        val stops = pb.stops
+
+        idle(8_000)
+        pb.decoderOpened()
+        idle(3_000)
+        assertEquals(stops, pb.stops)
+        pb.releaseFrame()
+        pb.firstFrame()
+        idle(10_000)
+        assertEquals(stops, pb.stops)
+    }
+
+    @Test
+    fun `a playing clip that advances with no new frame is restarted`() {
+        start(GaplessVideoConfig(stallTimeoutMs = 5_000))
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        pa.releaseFrame()
+        val prepares = pa.prepares
+
+        repeat(7) {
+            pa.position += 1_000
+            idle(1_000)
+        }
+        assertEquals("stopped for a retry", 1, pa.stops)
+        idle(1_100)
+        assertEquals(prepares + 1, pa.prepares)
+    }
+
+    @Test
+    fun `a playing clip that keeps releasing frames is not restarted`() {
+        start(GaplessVideoConfig(stallTimeoutMs = 5_000))
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+
+        repeat(10) {
+            pa.position += 1_000
+            pa.releaseFrame()
+            idle(1_000)
+        }
+        assertEquals(0, pa.stops)
+    }
+
+    @Test
+    fun `a hard cut whose decoder never opens is retried, then fails back to the frozen frame`() {
+        start(GaplessVideoConfig(hardCuts = true, stallTimeoutMs = 5_000))
+        val a = video("a")
+        playFirst(a)
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+        engine.play(b)
+        val stops = pb.stops
+        val prepares = pb.prepares
+
+        idle(4_000)
+        assertEquals("still waiting", stops, pb.stops)
+        idle(2_100)
+        assertEquals("stopped for a retry", stops + 1, pb.stops)
+        idle(1_100)
+        assertEquals(prepares + 1, pb.prepares)
+        assertTrue(errors.isEmpty())
+
+        // Every retry hangs the same way; the clip fails in the end and nothing is left waiting.
+        idle(60_000)
+        assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun `a clip played while a hard cut waits to draw is shown on the view it draws on`() {
+        start(largeGuard = LargeVideoGuard(1))
+        playFirst(video("a", size = uhd))
+        val b = video("b", size = uhd)
+        engine.prepare(b)
+        engine.play(b) // a hard cut, still waiting for b to draw
+
+        val c = video("c", size = fullHd)
+        engine.prepare(c)
+        val pc = playerOf(c)
+        assertNotNull(pc.textureView)
+        pc.firstFrame()
+        engine.play(c)
+
+        assertSame("the layer shows the view c draws on", pc.textureView, shownView())
     }
 
     @Test
@@ -1639,6 +1843,13 @@ class DualVideoStateMachineTest {
             frameListener?.onVideoFrameAboutToBeRendered(0L, System.nanoTime(), Format.Builder().build(), null)
 
         fun error(code: Int) = fire(PlaybackException("error $code", null, code))
+
+        /** The player lists its tracks: one video track of [width] by [height]. */
+        fun videoTrack(width: Int, height: Int) {
+            val format = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H264).setWidth(width).setHeight(height).build()
+            val group = Tracks.Group(TrackGroup(format), false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false))
+            listener.onTracksChanged(Tracks(listOf(group)))
+        }
 
         fun fire(error: PlaybackException) {
             playbackState = Player.STATE_IDLE
