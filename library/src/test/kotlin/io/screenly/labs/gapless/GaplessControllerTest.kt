@@ -575,6 +575,34 @@ class GaplessControllerTest {
     }
 
     @Test
+    fun `players rebuilt resume the video on screen where it was, as soon as it can show`() = runTest {
+        val h = started(video("a"))
+        val playing = h.plays.last()
+
+        h.controller.onPlayerDetached(playing.playbackId to 4_200L)
+        h.controller.onPlayerAttached()
+        runCurrent()
+        val resumed = h.lastPrepared() as PlaybackItem.Video
+        assertEquals(4_200L, resumed.startPositionMs)
+        h.ready += resumed.playbackId
+        advanceTimeBy(200)
+        runCurrent()
+
+        assertSame(resumed, h.plays.last(), "cut to once ready, not after the preload window")
+    }
+
+    @Test
+    fun `players rebuilt start from the beginning a video that wasn't the one on screen`() = runTest {
+        val h = started(video("a"))
+
+        h.controller.onPlayerDetached(UUID.randomUUID() to 4_200L)
+        h.controller.onPlayerAttached()
+        settle()
+
+        assertNull((h.plays.last() as PlaybackItem.Video).startPositionMs)
+    }
+
+    @Test
     fun `players rebuilt during a play's wait start the asset it was waiting for`() = runTest {
         val h = started(video("a"))
         h.controller.play(video("b"))

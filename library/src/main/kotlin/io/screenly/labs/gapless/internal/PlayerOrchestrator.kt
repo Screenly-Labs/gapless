@@ -44,7 +44,7 @@ internal class PlayerOrchestrator(
     context: Context,
     scope: CoroutineScope,
     commands: Flow<PlayerCommand>,
-    private val videoConfig: GaplessVideoConfig = GaplessVideoConfig(),
+    private var videoConfig: GaplessVideoConfig = GaplessVideoConfig(),
     webConfig: GaplessWebConfig = GaplessWebConfig(),
     /** The video decoders this layer shares with the player's other layers. */
     private val decoderBudget: DecoderBudget? = null,
@@ -194,6 +194,13 @@ internal class PlayerOrchestrator(
             video = v
         }
 
+    /** Settings that apply without new players; see [GaplessVideoConfig.withoutLiveSettings]. */
+    fun updateVideoConfig(config: GaplessVideoConfig) {
+        if (config == videoConfig) return
+        videoConfig = config
+        video?.updateConfig(config)
+    }
+
     private fun newVideoEngine() =
         DualVideoStateMachine(context, videoConfig, decoderBudget, surfaceView, largeGuard)
 
@@ -294,7 +301,7 @@ internal class PlayerOrchestrator(
             onError?.invoke(message)
             return
         }
-        if (item is PlaybackItem.Video && decoderBudget != null && !videoEngine().canPlay()) {
+        if (item is PlaybackItem.Video && decoderBudget != null && !videoEngine().canPlay(item.playbackId)) {
             // Checked before anything on screen is touched, so the layer keeps what it shows.
             val limit = decoderBudget.maxVideoDecoders
             val message = "No video decoder is free: all $limit allowed by maxVideoDecoders are in use"
@@ -377,6 +384,10 @@ internal class PlayerOrchestrator(
     private fun reportMissed(item: PlaybackItem) {
         onPreloadMissed?.invoke(item.assetId, System.currentTimeMillis() - item.preparedAt)
     }
+
+    /** The video on screen and how far into it it is, or null when no video is. */
+    fun videoPosition(): Pair<UUID, Long>? =
+        if (activeContent == ActiveContent.VIDEO) video?.position() else null
 
     fun release() {
         // Stop consuming the controller's commands; a replacement orchestrator takes over.

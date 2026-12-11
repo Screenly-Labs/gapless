@@ -75,6 +75,18 @@ package io.screenly.labs.gapless
  * `SurfaceView` can't be turned, so a rotated player keeps using `TextureView`. Video then sits
  * beneath everything else the player draws: an image or page in a higher layer still covers it,
  * but two layers of video must not overlap.
+ * @param reuseDecoder Off by default. A video file that follows another video file in a layer, with
+ * the same codec, profile, colour, size and frame rate, and unless muted the same audio codec,
+ * sample rate and channels, is queued behind it in the same player and plays on the same decoders.
+ * Such a cut loses no frame, and no second decoder runs while the clip on screen plays, which on a
+ * slow TV costs the clip on screen frames as the next one starts. The next clip's formats are read
+ * when it is prepared, without a decoder; one that differs is staged on its own decoder as usual.
+ * Encode a playlist alike to get the most from it. Streams (HLS, DASH, RTSP), clips with other
+ * request headers, and a clip that plays sound after a muted one, or the other way round, take the
+ * usual way, and so does a clip prepared after the clip on screen has ended. The player plays on
+ * into the queued clip when the clip on screen ends, so its first frame is on time; its `Started`
+ * comes once [GaplessController.play] asks for it, with the time it really began. A `play()` more
+ * than half a second before the end cuts at once, on the same decoder.
  */
 public data class GaplessVideoConfig(
     val enableDecoderFallback: Boolean = false,
@@ -90,6 +102,7 @@ public data class GaplessVideoConfig(
     val rejectOverDecoderLimit: Boolean = false,
     val maxLargeVideoDecoders: Int? = 1,
     val playBeyondDecoderCapabilities: Boolean = false,
+    val reuseDecoder: Boolean = false,
 ) {
     init {
         require(maxVideoDecoders == null || maxVideoDecoders >= 1) { "maxVideoDecoders must be at least 1, was $maxVideoDecoders" }
@@ -98,3 +111,15 @@ public data class GaplessVideoConfig(
         }
     }
 }
+
+/**
+ * This config with the settings that apply to running players reset to their defaults. Two
+ * configs that differ only in those need no new players: [stallTimeoutMs], [hardCuts],
+ * [reuseDecoder] and [playBeyondDecoderCapabilities] take effect at the next clip or cut.
+ */
+internal fun GaplessVideoConfig.withoutLiveSettings(): GaplessVideoConfig = copy(
+    stallTimeoutMs = 0,
+    hardCuts = false,
+    reuseDecoder = false,
+    playBeyondDecoderCapabilities = false,
+)

@@ -15,10 +15,23 @@ import java.util.UUID
  * - The playing clip losing its decoder while the next is staged, on two cuts in a row. Once is
  *   noise: another app may have taken the codec.
  */
-internal class HardCutSwitch(always: Boolean) {
+internal class HardCutSwitch(private var always: Boolean) {
     /** Cuts are hard cuts. */
     var on = always
         private set
+
+    /**
+     * The config asks for hard cuts, or no longer does. Switched off, cuts are seamless again
+     * until the device turns the switch on itself.
+     */
+    fun setAlways(always: Boolean) {
+        if (always == this.always) return
+        this.always = always
+        on = always
+        trialPlaybackId = null
+        reclaimStreak = 0
+        reclaimedSinceCut = false
+    }
 
     // The parked clip whose decoder error turned the switch on, while that is still on trial.
     private var trialPlaybackId: UUID? = null

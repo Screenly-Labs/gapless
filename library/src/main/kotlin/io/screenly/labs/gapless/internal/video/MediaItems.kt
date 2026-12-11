@@ -1,9 +1,14 @@
 package io.screenly.labs.gapless.internal.video
 
+import android.net.Uri
+import androidx.annotation.OptIn
 import io.screenly.labs.gapless.internal.ContentSize
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import io.screenly.labs.gapless.internal.PlaybackItem
 
 /**
@@ -16,8 +21,15 @@ internal fun isRtsp(item: PlaybackItem.Video): Boolean =
     item.uri.startsWith("rtsp:", ignoreCase = true) || item.uri.startsWith("rtsps:", ignoreCase = true) ||
         item.mimeType?.substringBefore(';')?.trim().equals("application/x-rtsp", ignoreCase = true)
 
+/** Whether [item] is a plain file, not a stream: what a player can queue behind another file. */
+@OptIn(UnstableApi::class)
+internal fun isProgressive(item: PlaybackItem.Video): Boolean =
+    !isRtsp(item) &&
+        Util.inferContentTypeForUriAndMimeType(Uri.parse(item.uri), item.mimeType?.let(::normalizeMimeType)) == C.CONTENT_TYPE_OTHER
+
 internal fun buildMediaItem(item: PlaybackItem.Video): MediaItem =
     MediaItem.Builder()
+        .setMediaId(item.playbackId.toString())
         .setUri(item.uri)
         .apply { item.mimeType?.let { setMimeType(normalizeMimeType(it)) } }
         .apply {

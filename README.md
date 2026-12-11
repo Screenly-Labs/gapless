@@ -153,6 +153,7 @@ GaplessPlayer(
         maxVideoDecoders                    = 2,   // shared by the layers; null (default) is no limit
         rejectOverDecoderLimit              = true, // don't play a video past that limit; off by default
         surfaceView                         = true, // off by default; see "Video beside a web page"
+        reuseDecoder                        = true, // off by default; see "Reusing one decoder"
     ),
     webConfig    = GaplessWebConfig(           // optional; shown with non-default values
         enableChromeDebugging  = true,         // enable for development builds
@@ -196,8 +197,10 @@ can't move through a page's links or follow one. Touch still works on the page o
 keys, set `view.isFocusable = true` in `configureWebView`; focus then goes to whichever WebView asks for it
 first, which can be the hidden one that is preloading the next page.
 
-The player is rebuilt whenever a config changes, and a function is only equal to itself, so create the config
-once rather than on every recomposition:
+The players are rebuilt whenever the web config changes, and a function is only equal to itself, so create
+the config once rather than on every recomposition. A rebuild blanks each layer for a moment and reloads its
+page; a video on screen goes on from where it was. Of the video config, `stallTimeoutMs`, `hardCuts`,
+`reuseDecoder` and `playBeyondDecoderCapabilities` apply to the running players without a rebuild.
 
 ```kotlin
 val webConfig = remember {
@@ -549,6 +552,48 @@ behind a Full HD one, or the other way round, was fine. Two ways around it:
 - `maxVideoDecoders = 1` makes every video cut a hard cut.
 - Leave the limit alone and don't call `prepareNext()` for a 4K clip while another 4K clip plays. `play()`
   then loads it at the cut, and the other cuts in the playlist are unaffected.
+
+#### Reusing one decoder
+
+By default the next clip plays on a second decoder, staged on its first frame while the clip on screen
+plays. On a slow TV that second decoder costs the clip on screen frames while it starts, and the cut
+itself drops a frame or two on TextureViews. `GaplessVideoConfig(reuseDecoder = true)` instead queues a
+video file behind the one on screen in the same player, so it plays on the same decoder.
+
+When the next clip is prepared, gapless reads its formats without opening a decoder. It's queued only if it
+matches the clip on screen: the same codec, profile, colour, size and frame rate, and, unless muted, the
+same audio codec, sample rate and channels. Any other clip is staged on its own decoder as usual, because
+playing it on the same one would make the decoder reopen at the cut, holding the last frame for 200 to
+300 ms. So the setting is safe for any playlist, and it pays off in a playlist encoded alike, for example
+H.264 High at 1920x1080 and 30 fps with AAC at 48 kHz for every clip. A keyframe every second or two also
+keeps seeks and late starts in synced playback cheap.
+
+Measured on TextureViews, two H.264 1080p30 clips in turn, frames lost per clip:
+
+| Device | Default | `reuseDecoder` |
+| --- | --- | --- |
+| TCL TV (MediaTek, Android 14) | 4.3 | 1.8 |
+| Xiaomi TV Stick 4K (Amlogic, Android 11) | 1.0 | 0 |
+
+With `reuseDecoder` the picture held for one frame at each of those cuts, and the new clip began at its first
+frame.
+
+A `play()` that comes well before the clip on screen ends, from a button, a sensor or a message, cuts by a
+seek on the same decoder. The decoder has to start on the new clip from its first keyframe, so the last
+frame holds a little longer than with a second decoder, and the new clip waits on its first frame until it's
+shown. A `play()` within the last half second waits for the end and plays on. Triggered cuts with two
+H.264 1080p30 clips, on TextureViews:
+
+| Device | Freeze, default | Freeze, `reuseDecoder` |
+| --- | --- | --- |
+| TCL TV (MediaTek, Android 14) | 54 to 105 ms | 41 to 82 ms |
+| Xiaomi TV Stick 4K (Amlogic, Android 11) | 26 to 64 ms | 85 to 134 ms |
+
+For a screen driven mostly by triggers, the default mode cuts sooner and as cleanly; `reuseDecoder` suits
+scheduled playlists, where the next clip starts as the last one ends.
+
+Streams (HLS, DASH, RTSP), clips with other request headers, a change between sound and muted, and a clip
+prepared after the one on screen ended take the usual way. Images and pages between videos are unaffected.
 
 #### Video beside a web page
 
