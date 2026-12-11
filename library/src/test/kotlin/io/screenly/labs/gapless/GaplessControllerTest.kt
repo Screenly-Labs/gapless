@@ -538,6 +538,86 @@ class GaplessControllerTest {
     }
 
     @Test
+    fun `an error on the asset on screen leaves a play of another one waiting for it`() = runTest {
+        val h = started(video("a"))
+        val b = video("b")
+        h.controller.play(b)
+        runCurrent()
+        val item = h.lastPrepared()
+
+        h.controller.onPlaybackError("decoder died")
+        runCurrent()
+        assertEquals("a", h.eventsOf<GaplessEvent.PlaybackError>().single().asset.id)
+
+        h.ready += item.playbackId
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(b, h.current)
+        assertSame(item, h.plays.last())
+        assertEquals("b", h.eventsOf<GaplessEvent.Started>().last().asset.id)
+    }
+
+    @Test
+    fun `players rebuilt start again what was on screen, and stage again what was next`() = runTest {
+        val h = started(video("a"))
+        h.controller.prepareNext(video("b"))
+        runCurrent()
+
+        h.controller.onPlayerDetached()
+        h.controller.onPlayerAttached()
+        settle()
+
+        assertEquals("a", h.current?.id)
+        assertEquals("a", h.plays.last().assetId)
+        assertEquals(2, h.eventsOf<GaplessEvent.Started>().count { it.asset.id == "a" })
+        assertEquals("b", h.lastPrepared().assetId)
+        assertTrue(h.eventsOf<GaplessEvent.PlaybackError>().isEmpty())
+    }
+
+    @Test
+    fun `players rebuilt during a play's wait start the asset it was waiting for`() = runTest {
+        val h = started(video("a"))
+        h.controller.play(video("b"))
+        runCurrent()
+
+        h.controller.onPlayerDetached()
+        h.controller.onPlayerAttached()
+        settle()
+
+        assertEquals("b", h.current?.id)
+        assertEquals("b", h.eventsOf<GaplessEvent.Started>().last().asset.id)
+    }
+
+    @Test
+    fun `a command between the players' release and the next ones is what plays`() = runTest {
+        val h = started(video("a"))
+
+        h.controller.onPlayerDetached()
+        h.controller.start(video("c"))
+        h.controller.onPlayerAttached()
+        settle()
+
+        assertEquals("c", h.current?.id)
+        assertTrue(h.plays.none { it.assetId == "a" && it !== h.plays.first() })
+    }
+
+    @Test
+    fun `rebuilding layer 0's players leaves the other layers playing`() = runTest {
+        val h = started(video("a"))
+        h.controller.start(ticker("t"))
+        val layer1 = commandsOf(h, 1)
+        settle()
+
+        h.controller.onPlayerDetached()
+        h.controller.onPlayerAttached()
+        settle()
+
+        assertEquals("t", h.controller.currentState(1).value?.asset?.id)
+        assertFalse(layer1.contains(PlayerCommand.Stop))
+        assertEquals("a", h.current?.id)
+    }
+
+    @Test
     fun `close during a transition does not throw and ignores later calls`() = runTest {
         val h = Harness(this)
         runCurrent()

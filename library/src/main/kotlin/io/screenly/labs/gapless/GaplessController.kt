@@ -166,6 +166,10 @@ public class GaplessController(
         data class Shown(val playbackId: UUID, val startedAt: Long?) : Intent
         data class Completed(val playbackId: UUID) : Intent
         data class DecoderLimit(val playbackId: UUID, val limit: Int, val rejected: Boolean) : Intent
+        /** The players this controller drives were released: they left the composition or are rebuilt. */
+        data object Detached : Intent
+        /** Players for this controller were created. */
+        data object Attached : Intent
     }
 
     private val intents = Channel<Intent>(Channel.UNLIMITED)
@@ -185,6 +189,11 @@ public class GaplessController(
     // staging it now would load it over the asset being waited for.
     private var waitingForOwnLoad = false
     private var heldPrepare: GaplessAsset? = null
+
+    // What was playing when the players were released, to be started again when new ones come.
+    // Set by Detached; dropped by any command of the host's, which says what to play instead.
+    private var resumeAsset: GaplessAsset? = null
+    private var resumeNext: GaplessAsset? = null
 
     // What the player last reported on screen, which is what Ended refers to. The current item
     // may not be on screen yet: it waits in pendingShow until the player reports it.
@@ -342,6 +351,16 @@ public class GaplessController(
         intents.trySend(Intent.PreloadError(assetId, message))
     }
 
+    /** The players for this controller were released. What they played resumes in the next ones. */
+    internal fun onPlayerDetached() {
+        intents.trySend(Intent.Detached)
+    }
+
+    /** Players for this controller were created. */
+    internal fun onPlayerAttached() {
+        intents.trySend(Intent.Attached)
+    }
+
     internal fun onPlaybackError(message: String) {
         intents.trySend(Intent.PlaybackError(message))
     }
@@ -366,6 +385,13 @@ public class GaplessController(
 
     private suspend fun handle(intent: Intent) {
         when (intent) {
+            is Intent.Start, is Intent.Play, is Intent.Stop, is Intent.GroupStage -> {
+                resumeAsset = null
+                resumeNext = null
+            }
+            else -> Unit
+        }
+        when (intent) {
             is Intent.Start -> handleStart(intent.asset)
             is Intent.PrepareNext -> stagePrepare(intent.asset)
             is Intent.Play -> handlePlay(intent.asset, intent.startAtMs)
@@ -377,6 +403,8 @@ public class GaplessController(
                 }
             }
             is Intent.Stop -> handleStop()
+            is Intent.Detached -> handleDetached()
+            is Intent.Attached -> handleAttached()
             is Intent.GroupStage -> intent.reply.complete(handleGroupStage(intent.asset))
             is Intent.GroupPlay -> handleGroupPlay(intent.asset)
             is Intent.PreloadMissed -> {
@@ -606,9 +634,14 @@ public class GaplessController(
     private fun handlePlaybackError(message: String) {
         val asset = currentAsset ?: return
         val item = currentItem ?: return
-        generation++
-        transitionJob?.cancel()
-        transitionJob = null
+        // A play() of another asset waiting for it to load goes on: it is a cut away from the
+        // asset that failed, and the only event its caller waits for is that asset's own.
+        val waitGoesOn = waitingForOwnLoad && transitionJob?.isActive == true && preparedItem !== item
+        if (!waitGoesOn) {
+            generation++
+            transitionJob?.cancel()
+            transitionJob = null
+        }
         // Failed before it was shown: what was on screen until now has still ended.
         if (pendingShow === item) endShown(except = item)
         clearShown()
@@ -616,8 +649,30 @@ public class GaplessController(
         currentAsset = null
         currentItem = null
         _currentState.value = null
-        waitingForOwnLoad = false
-        stageHeldPrepare()
+        if (!waitGoesOn) {
+            waitingForOwnLoad = false
+            stageHeldPrepare()
+        }
+    }
+
+    private fun handleDetached() {
+        // A cut that was waiting for its asset is what the host last asked for; otherwise the
+        // asset on screen. Whatever was staged behind it is staged again.
+        val waiting = waitingForOwnLoad && transitionJob?.isActive == true
+        val target = if (waiting) preparedAsset else currentAsset
+        val next = if (waiting) heldPrepare else preparedAsset?.takeIf { preparedItem !== currentItem }
+        handleStop()
+        resumeAsset = target
+        resumeNext = next
+    }
+
+    private fun handleAttached() {
+        val asset = resumeAsset ?: return
+        val next = resumeNext
+        resumeAsset = null
+        resumeNext = null
+        handleStart(asset)
+        if (next != null) stagePrepare(next) // held until the start's cut
     }
 
     /**
