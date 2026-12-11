@@ -22,9 +22,15 @@ class PlaybackThreadTest {
         val thread = PlaybackThread("test") { crashes += it }
         val handler = Handler(thread.looper)
         val after = CountDownLatch(1)
+        val posted = CountDownLatch(1)
 
+        // Both messages are queued before either runs. Robolectric refuses a post to a looper
+        // after a message on it threw, even though this thread goes on looping, which a device
+        // allows; posting the second message after the first ran made the test fail at random.
+        handler.post { posted.await(5, TimeUnit.SECONDS) }
         handler.post { throw IllegalStateException("boom") }
         handler.post { after.countDown() }
+        posted.countDown()
 
         assertTrue("a message posted after the exception still runs", after.await(5, TimeUnit.SECONDS))
         assertEquals(listOf("boom"), crashes.map { it.message })
