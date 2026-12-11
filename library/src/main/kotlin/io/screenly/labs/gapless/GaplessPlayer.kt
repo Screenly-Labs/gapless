@@ -19,6 +19,7 @@ import io.screenly.labs.gapless.internal.PlayerOrchestrator
 import io.screenly.labs.gapless.internal.RotatedContainer
 import io.screenly.labs.gapless.internal.image.ImagePlayer
 import io.screenly.labs.gapless.internal.video.DecoderBudget
+import io.screenly.labs.gapless.internal.video.LargeVideoGuard
 import io.screenly.labs.gapless.internal.web.WebPlayer
 import java.util.UUID
 
@@ -52,6 +53,8 @@ public fun GaplessPlayer(
     val layers by controller.layers.collectAsState()
     // One count of decoders for every layer of this player.
     val decoderBudget = remember(videoConfig) { videoConfig.maxVideoDecoders?.let { DecoderBudget(it, videoConfig.rejectOverDecoderLimit) } }
+    // One count, too, of the decoders held for clips above 1080p.
+    val largeGuard = remember(videoConfig) { videoConfig.maxLargeVideoDecoders?.let { LargeVideoGuard(it) } }
 
     Box(modifier = modifier) {
         RotatedContainer(rotation = rotation.degrees) {
@@ -65,6 +68,7 @@ public fun GaplessPlayer(
                         videoConfig = videoConfig,
                         webConfig = webConfig,
                         decoderBudget = decoderBudget,
+                        largeGuard = largeGuard,
                         allow = layerKinds[layer] ?: AllKinds,
                         eagerVideo = layer == 0,
                         // A SurfaceView can't be turned, so a rotated player draws on TextureViews.
@@ -86,6 +90,7 @@ private fun PlayerLayer(
     videoConfig: GaplessVideoConfig,
     webConfig: GaplessWebConfig,
     decoderBudget: DecoderBudget?,
+    largeGuard: LargeVideoGuard?,
     allow: Set<GaplessAsset.Kind>,
     eagerVideo: Boolean,
     surfaceView: Boolean,
@@ -93,8 +98,8 @@ private fun PlayerLayer(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val orchestrator = remember(controller, context, videoConfig, webConfig, decoderBudget, allow, surfaceView) {
-        PlayerOrchestrator(context, scope, controller.commands, videoConfig, webConfig, decoderBudget, allow, eagerVideo, surfaceView).also { o ->
+    val orchestrator = remember(controller, context, videoConfig, webConfig, decoderBudget, largeGuard, allow, surfaceView) {
+        PlayerOrchestrator(context, scope, controller.commands, videoConfig, webConfig, decoderBudget, allow, eagerVideo, surfaceView, largeGuard).also { o ->
             o.onError = { message -> controller.onPlaybackError(message) }
             o.onPreloadError = { assetId, message -> controller.onPreloadError(assetId, message) }
             o.onPreloadMissed = { assetId, elapsedMs -> controller.onPreloadMissed(assetId, elapsedMs) }

@@ -17,8 +17,11 @@ package io.screenly.labs.gapless
  * @param bufferForPlaybackMs Duration of media buffered before playback starts or resumes, in milliseconds.
  * @param bufferForPlaybackAfterRebufferMs Duration of media buffered to resume after a rebuffer, in milliseconds.
  * @param stallTimeoutMs How long the playing video may sit without advancing (stuck buffering a
- * stream, a hung decoder) before the player restarts it, in milliseconds. Repeated stalls end in a
- * [GaplessEvent.PlaybackError]. Zero or negative disables the check.
+ * stream, a hung decoder), or advance with no new frame on screen, before the player restarts it,
+ * in milliseconds. Repeated stalls end in a [GaplessEvent.PlaybackError]. Zero or negative
+ * disables the check. Separately, a video decoder that opens and draws nothing within 5 seconds
+ * counts as one that failed to open, which is how many TV chips fail when their video memory runs
+ * out.
  * @param targetBufferBytes The most media each player buffers, in bytes, whatever the durations
  * above allow. Buffers are on the Java heap, and there are two players, so this
  * bounds video memory at about twice this value. Defaults to 32 MB, about 5 seconds of 50 Mbps 4K.
@@ -40,6 +43,16 @@ package io.screenly.labs.gapless
  * only staged if none is spare, and a next clip gets one only while one is spare. Without one its
  * cut is a hard cut, decided clip by clip. Set it to what the device runs reliably at the
  * resolution you play.
+ * @param maxLargeVideoDecoders The most video decoders the player holds at once, across all its
+ * layers, for clips larger than 1080p (more than 1920 x 1088 pixels), or null for no limit.
+ * Defaults to 1. A 4K decoder takes four times the video memory of a 1080p one, and many TV and
+ * signage chips can't fit two: the second opens and never draws, or freezes partway, and on some
+ * the memory stays taken until the device restarts. With the limit, a large clip is staged with a
+ * decoder only while fewer large clips than this hold one; otherwise its cut is a hard cut, where
+ * the outgoing clip's last frame holds while the next clip's decoder opens. Cuts between clips at
+ * 1080p or below are unaffected. The size comes from the asset's declared width and height, or
+ * from the file itself when it declares none. Raise it on a device you have seen play two large
+ * clips at once, cut after cut.
  * @param rejectOverDecoderLimit Off by default. What happens when more layers want to show video
  * than [maxVideoDecoders] allows. Off, the clip is played anyway, one decoder over the limit, and
  * the device decides what happens. On, the clip is not played: the layer keeps what it was showing
@@ -68,8 +81,12 @@ public data class GaplessVideoConfig(
     val maxVideoDecoders: Int? = null,
     val surfaceView: Boolean = false,
     val rejectOverDecoderLimit: Boolean = false,
+    val maxLargeVideoDecoders: Int? = 1,
 ) {
     init {
         require(maxVideoDecoders == null || maxVideoDecoders >= 1) { "maxVideoDecoders must be at least 1, was $maxVideoDecoders" }
+        require(maxLargeVideoDecoders == null || maxLargeVideoDecoders >= 1) {
+            "maxLargeVideoDecoders must be at least 1, was $maxLargeVideoDecoders"
+        }
     }
 }
