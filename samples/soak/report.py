@@ -31,6 +31,7 @@ STARTED = re.compile(r"Started: (\S+) \[[^\]]+\], began (-?\d+)ms before this ev
 LAYER = re.compile(r"^\[(\w+)\] (.*)$")  # "[left] Started: ..." with two layers
 SLOT_ERROR = re.compile(r"^Slot \d+ \(([^)]*)\): (ERROR_CODE_\w+)")
 LIMIT = re.compile(r"^DecoderLimitReached: (\S+), limit (\d+), (not played|played over the limit)")
+HARD_CUT = re.compile(r"^Slot \d+ \(([^)]*)\): hard cut: (.*)$")  # one line per hard cut, with its cause
 OVER_LIMIT_ERROR = "No video decoder is free"  # the error that follows a clip refused by the limit
 # Errors that mean the device has no decoder for the clip, which is the hardware's doing.
 NO_DECODER = re.compile(r"No decoder on this device|FORMAT_UNSUPPORTED|EXCEEDS_CAPABILITIES|format_supported=NO")
@@ -107,7 +108,7 @@ def summarize(run):
 
     started, errors, preload_errors, missed = Counter(), defaultdict(Counter), defaultdict(Counter), Counter()
     crashes, anrs, lmk_kills = [], 0, Counter()
-    engine, retries = Counter(), defaultdict(Counter)
+    engine, retries, hard_cuts = Counter(), defaultdict(Counter), Counter()
     over_limit, refused, limit = Counter(), Counter(), None
     no_decoder = Counter()  # assets the device has no decoder for
     plane = Counter()
@@ -161,6 +162,9 @@ def summarize(run):
             elif msg.startswith("PreloadMissed: "):
                 missed[msg.split()[1]] += 1
         elif tag == "GaplessVideo":
+            hard_cut = HARD_CUT.match(msg)
+            if hard_cut:
+                hard_cuts[hard_cut.group(2)] += 1
             slot_error = SLOT_ERROR.match(msg)
             if slot_error:
                 # Every error a player reported, most of which the engine retried without the host
@@ -274,11 +278,14 @@ def summarize(run):
 
     p("## Video engine")
     p("")
+    if hard_cuts:
+        causes = ", ".join(f"{cause} x{n}" for cause, n in hard_cuts.most_common())
+        p(f"- Hard cuts: {sum(hard_cuts.values())} ({causes})")
     if engine:
         for _, label in ENGINE_EVENTS:
             if engine[label]:
                 p(f"- {label}: {engine[label]}")
-    else:
+    elif not hard_cuts:
         p("- No hard cuts, lost decoders, stalls or timeline seeks.")
     if retries:
         p("- Errors a player reported, most of them retried without the host hearing of it:")
@@ -340,7 +347,7 @@ def summarize(run):
         unreachable=unreachable, no_player=no_player, off_screen=off_screen,
         crashes=len(crashes), anrs=anrs, kills=sum(lmk_kills.values()),
         unexpected=sum(sum(c.values()) for c in unexpected.values()),
-        missed=sum(missed.values()), engine=dict(engine), no_decoder=sorted(no_decoder),
+        missed=sum(missed.values()), engine=dict(engine), hard_cuts=dict(hard_cuts), no_decoder=sorted(no_decoder),
         launch_failures=launch_failures,
         retried=sum(sum(c.values()) for c in retries.values()),
         over_limit=sum(over_limit.values()), refused=sum(refused.values()),

@@ -53,6 +53,9 @@ def judge(f, flags):
         warn.append("the device can't run two video decoders at once here, so video cuts are hard cuts")
     elif engine("trying hard cuts") or engine("next cut is a hard cut"):
         warn.append("some cuts were hard cuts")
+    elif f.get("hard_cuts"):
+        causes = ", ".join(f"{cause} x{n}" for cause, n in sorted(f["hard_cuts"].items(), key=lambda kv: -kv[1]))
+        warn.append(f"{sum(f['hard_cuts'].values())} hard cuts ({causes})")
     if engine("decoder given to another zone"):
         warn.append(f"{engine('decoder given to another zone')} staged clips lost their decoder to the other layer")
     if f["over_limit"]:
