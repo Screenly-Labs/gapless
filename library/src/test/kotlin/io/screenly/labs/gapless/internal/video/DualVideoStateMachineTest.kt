@@ -2,6 +2,8 @@ package io.screenly.labs.gapless.internal.video
 
 import android.net.Uri
 import android.os.Looper
+import android.view.TextureView
+import android.view.View
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -31,6 +33,8 @@ import io.mockk.mockk
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -472,6 +476,104 @@ class DualVideoStateMachineTest {
 
         pb.firstFrame()
         assertEquals(1 - shown, engine.renderState.activeSlot)
+    }
+
+    @Test
+    fun `on TextureViews a hard cut draws the incoming clip on the view the outgoing one is frozen on`() {
+        start(GaplessVideoConfig(hardCuts = true))
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        val view = pa.textureView
+        assertSame(view, shownView())
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+        assertNotSame("a staged clip has a view of its own", view, pb.textureView)
+
+        engine.play(b)
+        assertSame("the incoming clip draws over the frozen frame", view, pb.textureView)
+        assertNull("the outgoing clip lets go of the view", pa.textureView)
+        assertSame(view, shownView())
+
+        pb.firstFrame()
+        assertSame(view, shownView())
+        assertNotNull("the slot that went gets the other view", pa.textureView)
+        assertNotSame(view, pa.textureView)
+
+        val c = video("c")
+        engine.prepare(c)
+        assertNotSame("the next clip is staged off screen", view, playerOf(c).textureView)
+    }
+
+    @Test
+    fun `a hard cut holds the incoming clip paused until its first frame, then runs it`() {
+        start(GaplessVideoConfig(hardCuts = true))
+        playFirst(video("a"))
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+
+        engine.play(b)
+        assertFalse("its clock waits while the decoder opens", pb.mock.playWhenReady)
+
+        pb.firstFrame()
+        assertTrue("it runs from the frame it shows", pb.mock.playWhenReady)
+    }
+
+    @Test
+    fun `on TextureViews a hard cut to a clip of another shape shows the background until the clip draws`() {
+        start(GaplessVideoConfig(hardCuts = true))
+        playFirst(video("a", size = ContentSize(1080f, 1920f)))
+        val b = video("b", size = ContentSize(1920f, 1080f))
+        engine.prepare(b)
+
+        engine.play(b)
+        assertEquals("laid out for the new clip at once", ContentSize(1920f, 1080f), shownSize())
+        assertEquals(engine.renderState.activeSlot, engine.renderState.blankSlot)
+
+        playerOf(b).firstFrame()
+        assertEquals(-1, engine.renderState.blankSlot)
+        assertEquals(ContentSize(1920f, 1080f), shownSize())
+    }
+
+    @Test
+    fun `on TextureViews a hard cut to a clip of the same shape keeps the frozen frame`() {
+        start(GaplessVideoConfig(hardCuts = true))
+        playFirst(video("a", size = ContentSize(1920f, 1080f)))
+        val shown = engine.renderState.activeSlot
+        val b = video("b", size = ContentSize(3840f, 2160f))
+        engine.prepare(b)
+
+        engine.play(b)
+        assertEquals(-1, engine.renderState.blankSlot)
+        assertEquals(shown, engine.renderState.activeSlot)
+        assertEquals(ContentSize(1920f, 1080f), shownSize())
+    }
+
+    @Test
+    fun `on TextureViews a hard cut that never draws leaves the frozen frame on its view`() {
+        start(GaplessVideoConfig(hardCuts = true))
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        val view = pa.textureView
+        val b = video("b")
+        engine.prepare(b)
+        engine.play(b)
+        repeat(10) {
+            if (errors.isEmpty()) {
+                playerOf(b).error(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED)
+                idle(30_000)
+            }
+        }
+        assertEquals(1, errors.size)
+        assertSame(view, shownView())
+        assertTrue("nothing else draws on it", fakes.filter { !it.released && it !== pa }.none { it.textureView === view })
+
+        val c = video("c")
+        engine.prepare(c)
+        assertNotSame(view, playerOf(c).textureView)
     }
 
     @Test
@@ -1391,9 +1493,18 @@ class DualVideoStateMachineTest {
 
     private fun playerOf(item: PlaybackItem.Video): FakePlayer = fakes.last { it.uri == item.uri }
 
-    private fun video(id: String, framing: Framing = Framing()) =
-        PlaybackItem.Video(uri = "https://example.com/$id.mp4", mimeType = "video/mp4", framing = framing)
+    private fun video(id: String, framing: Framing = Framing(), size: ContentSize? = null) =
+        PlaybackItem.Video(uri = "https://example.com/$id.mp4", mimeType = "video/mp4", sizeHint = size, framing = framing)
             .apply { assetId = id }
+
+    /** The TextureView the layer shows. */
+    private fun shownView(): View {
+        val st = engine.renderState
+        val view = if (st.activeSlot == 0) st.viewOfA else st.viewOfB
+        return if (view == 0) st.viewA else st.viewB
+    }
+
+    private fun shownSize() = if (engine.renderState.activeSlot == 0) engine.renderState.sizeA else engine.renderState.sizeB
 
     private fun framingOf(slot: Int) = if (slot == 0) engine.renderState.framingA else engine.renderState.framingB
 
@@ -1419,6 +1530,7 @@ class DualVideoStateMachineTest {
         var stops = 0
         var released = false
         var hasSurface = false
+        var textureView: TextureView? = null
         var playbackState = Player.STATE_IDLE
         var position = 0L
         var positionReads = 0
@@ -1459,6 +1571,8 @@ class DualVideoStateMachineTest {
             }
             every { mock.release() } answers { released = true }
             every { mock.setVideoSurfaceView(any()) } answers { hasSurface = true }
+            every { mock.setVideoTextureView(any()) } answers { textureView = firstArg() }
+            every { mock.clearVideoSurface() } answers { textureView = null }
             every { mock.clearVideoSurfaceView(any()) } answers { hasSurface = false }
             every { mock.playbackState } answers { playbackState }
             every { mock.isCurrentMediaItemSeekable } answers { seekable }
