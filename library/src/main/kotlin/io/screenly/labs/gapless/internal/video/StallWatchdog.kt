@@ -7,13 +7,18 @@ import androidx.media3.common.Player
 
 /**
  * Watches the playing clip's position once a second. It reports progress, and a clip that should
- * be playing but has not advanced for [timeoutMs].
+ * be playing but has not advanced for [timeoutMs]. A clip whose position advances while no new
+ * frame has been released for [timeoutMs] is stalled too: its decoder has stopped, which a device
+ * out of video memory does without an error. Only a clip that has released a frame is watched for
+ * that, so audio and a still frame held for a long time at its start don't count.
  */
 internal class StallWatchdog(
     private val slots: VideoSlots,
     private val handler: Handler,
     /** How long without progress counts as a stall; zero or less never does. */
     private val timeoutMs: Long,
+    /** When [slot]'s player last released a frame, on the elapsed-realtime clock; zero for none. */
+    private val lastFrameAt: (slot: Int) -> Long = { 0L },
     /** [slot]'s clip advanced. */
     private val onProgress: (slot: Int, now: Long) -> Unit,
     /** [slot]'s clip has stalled. The callback may stop the watchdog. */
@@ -70,6 +75,12 @@ internal class StallWatchdog(
         val position = p.currentPosition
         if (position != lastPosition) {
             lastPosition = position
+            val lastFrame = lastFrameAt(slot)
+            if (timeoutMs > 0 && p.playbackState == Player.STATE_READY && lastFrame != 0L && now - lastFrame >= timeoutMs) {
+                lastProgressAt = now
+                onStall(slot, "No new video frame for ${timeoutMs / 1000}s while playing")
+                return
+            }
             lastProgressAt = now
             onProgress(slot, now)
             return

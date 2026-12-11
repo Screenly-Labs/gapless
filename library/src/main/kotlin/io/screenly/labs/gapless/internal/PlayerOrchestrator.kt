@@ -13,6 +13,7 @@ import io.screenly.labs.gapless.GaplessVideoConfig
 import io.screenly.labs.gapless.GaplessWebConfig
 import io.screenly.labs.gapless.internal.image.ImageStateMachine
 import io.screenly.labs.gapless.internal.video.DecoderBudget
+import io.screenly.labs.gapless.internal.video.LargeVideoGuard
 import io.screenly.labs.gapless.internal.video.DualVideoStateMachine
 import io.screenly.labs.gapless.internal.web.WebStateMachine
 import kotlinx.coroutines.CancellationException
@@ -56,6 +57,8 @@ internal class PlayerOrchestrator(
     eagerVideo: Boolean = true,
     /** Whether video may be drawn on SurfaceViews: the player isn't rotated. */
     private val surfaceView: Boolean = false,
+    /** The decoders for clips above 1080p this layer shares with the player's other layers. */
+    private val largeGuard: LargeVideoGuard? = null,
 ) {
     private val context = context
 
@@ -192,7 +195,7 @@ internal class PlayerOrchestrator(
         }
 
     private fun newVideoEngine() =
-        DualVideoStateMachine(context, videoConfig, decoderBudget, surfaceView)
+        DualVideoStateMachine(context, videoConfig, decoderBudget, surfaceView, largeGuard)
 
     /** Why this layer won't take [item], or null when it will. */
     private fun refusal(item: PlaybackItem): String? {
