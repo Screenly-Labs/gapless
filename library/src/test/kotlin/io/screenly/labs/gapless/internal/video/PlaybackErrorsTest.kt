@@ -1,6 +1,13 @@
 package io.screenly.labs.gapless.internal.video
 
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.ExoPlaybackException
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -74,5 +81,45 @@ class PlaybackErrorsTest {
         assertTrue(isDecoderResourceError(PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED))
         assertFalse(isDecoderResourceError(PlaybackException.ERROR_CODE_DECODING_FAILED))
         assertFalse(isDecoderResourceError(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED))
+    }
+
+    private val uhdAvc = Format.Builder()
+        .setSampleMimeType(MimeTypes.VIDEO_H264).setCodecs("avc1.640033").setWidth(3840).setHeight(2160).setFrameRate(30f).build()
+
+    private fun videoTracks(support: Int) =
+        Tracks(listOf(Tracks.Group(TrackGroup(uhdAvc), false, intArrayOf(support), booleanArrayOf(false))))
+
+    @Test
+    fun `a video beyond what its decoder declares is refused unless allowed`() {
+        val tracks = videoTracks(C.FORMAT_EXCEEDS_CAPABILITIES)
+        val message = tracks.unsupportedVideoMessage()
+        assertEquals("The device's decoder for this video declares it can't play it (video/avc avc1.640033, 3840x2160 at 30 fps)", message)
+        assertNull(tracks.unsupportedVideoMessage(beyondCapabilities = true))
+    }
+
+    @Test
+    fun `a video the decoder handles passes, and one with no decoder is refused either way`() {
+        assertNull(videoTracks(C.FORMAT_HANDLED).unsupportedVideoMessage())
+        val none = videoTracks(C.FORMAT_UNSUPPORTED_SUBTYPE)
+        assertEquals("No decoder on this device can play the video (video/avc avc1.640033)", none.unsupportedVideoMessage(beyondCapabilities = true))
+    }
+
+    private fun rendererError(code: Int, support: Int) = ExoPlaybackException.createForRenderer(
+        IllegalStateException("codec"), "video", 0, uhdAvc, support, false, code,
+    )
+
+    @Test
+    fun `a decoder error on a format beyond the decoder's capabilities is not retried`() {
+        // As an AV1 decoder on an Allwinner H616 box reported it, four times over, before this.
+        val error = rendererError(PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED, C.FORMAT_EXCEEDS_CAPABILITIES)
+        assertTrue(error.exceedsCapabilities())
+        assertEquals(ErrorAction.FATAL, classifyError(error))
+    }
+
+    @Test
+    fun `a decoder error on a format the decoder handles is still retried`() {
+        val error = rendererError(PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED, C.FORMAT_HANDLED)
+        assertFalse(error.exceedsCapabilities())
+        assertEquals(ErrorAction.RETRY, classifyError(error))
     }
 }

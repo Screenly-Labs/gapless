@@ -750,7 +750,7 @@ internal class DualVideoStateMachine(
 
     private fun onTracksChanged(slot: Int, tracks: Tracks) {
         if (items[slot] == null) return
-        val message = tracks.unsupportedVideoMessage()
+        val message = tracks.unsupportedVideoMessage(config.playBeyondDecoderCapabilities)
         if (message != null) {
             Log.w(VIDEO_TAG, "Slot $slot: $message")
             fail(slot, message)

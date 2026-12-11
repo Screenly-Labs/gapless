@@ -53,6 +53,13 @@ package io.screenly.labs.gapless
  * 1080p or below are unaffected. The size comes from the asset's declared width and height, or
  * from the file itself when it declares none. Raise it on a device you have seen play two large
  * clips at once, cut after cut.
+ * @param playBeyondDecoderCapabilities Off by default. A video whose size, frame rate or profile is
+ * beyond what the device's decoder declares it can play, such as 4K H.264 on a decoder that
+ * declares 1080p, fails at once with a [GaplessEvent.PlaybackError] instead of being tried. Such a
+ * decoder may play a clip or two and then fail to open, or hang, and on some TV chips (Amlogic S4)
+ * the video memory it took stays taken until the device restarts. On, the video is played anyway,
+ * as ExoPlayer does by default; for a device whose decoders declare less than they play. Either
+ * way, a decoder error on such a video is reported at once, not retried.
  * @param rejectOverDecoderLimit Off by default. What happens when more layers want to show video
  * than [maxVideoDecoders] allows. Off, the clip is played anyway, one decoder over the limit, and
  * the device decides what happens. On, the clip is not played: the layer keeps what it was showing
@@ -82,6 +89,7 @@ public data class GaplessVideoConfig(
     val surfaceView: Boolean = false,
     val rejectOverDecoderLimit: Boolean = false,
     val maxLargeVideoDecoders: Int? = 1,
+    val playBeyondDecoderCapabilities: Boolean = false,
 ) {
     init {
         require(maxVideoDecoders == null || maxVideoDecoders >= 1) { "maxVideoDecoders must be at least 1, was $maxVideoDecoders" }

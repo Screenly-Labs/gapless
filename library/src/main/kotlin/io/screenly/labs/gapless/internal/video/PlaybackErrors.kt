@@ -1,9 +1,11 @@
 package io.screenly.labs.gapless.internal.video
 
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.ExoPlaybackException
 
 /** What a video slot should do about a [PlaybackException]. */
 internal enum class ErrorAction {
@@ -18,7 +20,13 @@ internal enum class ErrorAction {
 }
 
 internal fun classifyError(error: PlaybackException): ErrorAction =
-    classifyError(error.errorCode, error.httpStatus())
+    // The decoder said ahead of time that it can't play this format: retrying fails the same way.
+    if (error.exceedsCapabilities()) ErrorAction.FATAL else classifyError(error.errorCode, error.httpStatus())
+
+/** True when a renderer failed on a format its decoder declared to be beyond what it can play. */
+internal fun PlaybackException.exceedsCapabilities(): Boolean =
+    this is ExoPlaybackException && type == ExoPlaybackException.TYPE_RENDERER &&
+        rendererFormatSupport == C.FORMAT_EXCEEDS_CAPABILITIES
 
 /**
  * [httpStatus] is the server's response code for [PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS],
@@ -89,11 +97,24 @@ internal fun isDecoderResourceError(errorCode: Int): Boolean =
  * Explains why the media's video can't be shown, or returns null if it can. When no decoder on the
  * device handles the video format, ExoPlayer quietly leaves the video track unselected and plays on
  * with no picture and no error, so this has to be checked by hand.
+ *
+ * A video beyond what its decoder declares it can play (its size, frame rate or profile) counts as
+ * unsupported too unless [beyondCapabilities] allows it. ExoPlayer plays such a video by default,
+ * and the decoder may manage a clip or two before it fails to open or hangs.
  */
-internal fun Tracks.unsupportedVideoMessage(): String? {
+internal fun Tracks.unsupportedVideoMessage(beyondCapabilities: Boolean = false): String? {
     if (!containsType(C.TRACK_TYPE_VIDEO)) return null
-    if (isTypeSupported(C.TRACK_TYPE_VIDEO, /* allowExceedsCapabilities = */ true)) return null
+    if (isTypeSupported(C.TRACK_TYPE_VIDEO, /* allowExceedsCapabilities = */ beyondCapabilities)) return null
     val format = groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }?.takeIf { it.length > 0 }?.getTrackFormat(0)
     val codec = listOfNotNull(format?.sampleMimeType, format?.codecs).joinToString(" ").ifEmpty { "unknown format" }
+    if (isTypeSupported(C.TRACK_TYPE_VIDEO, /* allowExceedsCapabilities = */ true)) {
+        return "The device's decoder for this video declares it can't play it (${describe(codec, format)})"
+    }
     return "No decoder on this device can play the video ($codec)"
+}
+
+private fun describe(codec: String, format: Format?): String = buildString {
+    append(codec)
+    if (format != null && format.width > 0 && format.height > 0) append(", ${format.width}x${format.height}")
+    if (format != null && format.frameRate > 0f) append(" at ${"%.0f".format(format.frameRate)} fps")
 }
