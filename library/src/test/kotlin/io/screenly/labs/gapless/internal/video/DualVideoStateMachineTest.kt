@@ -1188,6 +1188,31 @@ class DualVideoStateMachineTest {
     }
 
     @Test
+    fun `on TextureViews a clip of no declared size keeps its hidden slot's layout`() {
+        start()
+        val size = ContentSize(1920f, 1080f)
+        playFirst(video("a", size = size))
+        val b = video("b", size = size)
+        engine.prepare(b)
+        engine.play(b)
+        val hidden = 1 - engine.renderState.activeSlot
+
+        engine.prepare(video("c"))
+        assertEquals(size, engine.renderState.let { if (hidden == 0) it.sizeA else it.sizeB })
+    }
+
+    @Test
+    fun `on SurfaceViews a clip of no declared size clears its slot's layout`() {
+        start(surfaceView = true)
+        val size = ContentSize(1920f, 1080f)
+        playFirst(video("a", size = size))
+        val inactive = 1 - engine.renderState.activeSlot
+
+        engine.prepare(video("b"))
+        assertEquals(null, engine.renderState.let { if (inactive == 0) it.sizeA else it.sizeB })
+    }
+
+    @Test
     fun `on TextureViews a staged clip runs once the swap of views has been drawn`() {
         start()
         playFirst(video("a"))

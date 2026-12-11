@@ -266,7 +266,11 @@ internal class DualVideoStateMachine(
         // During a hard cut the inactive slot is still the one on screen; leave its layout alone.
         val frozen = isFrozen(slot)
         if (!frozen) {
-            setSize(slot, item.sizeHint)
+            // A clip of no declared size keeps the slot's layout until the decoder reports its
+            // size: the slot is hidden until its cut, and clearing the size would lay the layer
+            // out twice while the clip on screen plays, costing a slow TV frames of it. Only a
+            // slot that holds no layout of a clip's waits without one.
+            if (item.sizeHint != null || !surfaces.drawnByApp) setSize(slot, item.sizeHint)
             setFraming(slot, item.framing)
         }
         surfaces.ensureOwnView(slot, keepShown = frozen)
