@@ -26,9 +26,15 @@ import java.util.UUID
 /**
  * Renders whatever [controller] is playing.
  *
- * The players behind it (ExoPlayer, WebView, image slots) live as long as this composable. When it
- * leaves the composition, or when [videoConfig] or [webConfig] change and the players are rebuilt,
- * it calls [GaplessController.stop]; call [GaplessController.start] again to resume.
+ * The players behind it (ExoPlayer, WebView, image slots) live as long as this composable. When
+ * they are rebuilt, because [videoConfig], [webConfig] or a layer's [layerKinds] changed, each
+ * layer starts again what it was playing, or the asset a [GaplessController.play] was waiting for,
+ * as if [GaplessController.start] had been called with it: a [GaplessEvent.Started] follows, with a
+ * new playback id, and a video starts from its beginning. A layer's staged asset is staged again.
+ *
+ * When this composable leaves the composition, playback stops, with no event. A player composed
+ * later for the same controller resumes it the same way, unless the controller was given another
+ * command in between.
  *
  * Use one [GaplessPlayer] per controller. Two players on the same controller would split its
  * commands between them. One player shows several things at once when its assets are in different
@@ -112,12 +118,14 @@ private fun PlayerLayer(
     DisposableEffect(orchestrator) {
         val isReady: (UUID) -> Boolean = orchestrator::isReady
         controller.isReadyProvider = isReady
+        controller.onPlayerAttached()
         onDispose {
             // The controller can outlive this composable (e.g. in a ViewModel); don't let it keep
             // the released orchestrator, and through it the Context and WebViews, reachable.
             if (controller.isReadyProvider === isReady) controller.isReadyProvider = null
             orchestrator.release()
-            controller.stop()
+            // Only this layer: the controller of layer 0 is the one whose stop() stops them all.
+            controller.onPlayerDetached()
         }
     }
 
