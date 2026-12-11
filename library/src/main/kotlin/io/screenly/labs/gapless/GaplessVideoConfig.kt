@@ -75,6 +75,19 @@ package io.screenly.labs.gapless
  * `SurfaceView` can't be turned, so a rotated player keeps using `TextureView`. Video then sits
  * beneath everything else the player draws: an image or page in a higher layer still covers it,
  * but two layers of video must not overlap.
+ * @param reuseDecoder Off by default. A video file that follows another video file in a layer is
+ * queued behind it in the same player, and plays on the same decoder when the decoder can take it:
+ * the same codec, profile and bit depth, and on many chips the same resolution and frame rate.
+ * Such a cut loses no frame, and no second decoder runs while the clip on screen plays, which on a
+ * slow TV costs the clip on screen frames as the next one starts. A clip the decoder can't take
+ * reopens it at the cut, a hold of about a quarter of a second, longer than a cut between two
+ * decoders. Encode every clip of a playlist alike to get the most from it, sound included: a change
+ * of audio codec or sample rate holds the picture too. Streams (HLS, DASH, RTSP), clips with other
+ * request headers, and a clip that plays sound after a muted one, or the other way round, take the
+ * usual way, and so does a clip prepared after the clip on screen has ended. The player plays on
+ * into the queued clip when the clip on screen ends, so its first frame is on time; its `Started`
+ * comes once [GaplessController.play] asks for it, with the time it really began. A `play()` more
+ * than half a second before the end cuts at once, on the same decoder.
  */
 public data class GaplessVideoConfig(
     val enableDecoderFallback: Boolean = false,
@@ -90,6 +103,7 @@ public data class GaplessVideoConfig(
     val rejectOverDecoderLimit: Boolean = false,
     val maxLargeVideoDecoders: Int? = 1,
     val playBeyondDecoderCapabilities: Boolean = false,
+    val reuseDecoder: Boolean = false,
 ) {
     init {
         require(maxVideoDecoders == null || maxVideoDecoders >= 1) { "maxVideoDecoders must be at least 1, was $maxVideoDecoders" }

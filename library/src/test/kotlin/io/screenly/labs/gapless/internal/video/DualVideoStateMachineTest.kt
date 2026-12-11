@@ -11,16 +11,19 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.MediaSource
+import java.io.IOException
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.test.core.app.ApplicationProvider
 import io.screenly.labs.gapless.GaplessClock
@@ -1188,6 +1191,154 @@ class DualVideoStateMachineTest {
     }
 
     @Test
+    fun `with reuseDecoder a file is queued behind the file on screen, in the same player`() {
+        start(GaplessVideoConfig(reuseDecoder = true))
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        val other = fakes.first { it !== pa }
+
+        engine.prepare(video("b"))
+
+        assertEquals(2, pa.playlist.size)
+        assertFalse("it plays on into the queued clip", pa.pauseAtEnd)
+        assertNull("the other slot stays empty, with no decoder", other.mediaItem)
+        assertTrue(engine.isNextReady)
+    }
+
+    @Test
+    fun `with reuseDecoder a clip plays on into the queued one, whose start is reported when it's played`() {
+        start(GaplessVideoConfig(reuseDecoder = true))
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        pa.ready()
+        val b = video("b")
+        engine.prepare(b)
+        val shown = engine.renderState.activeSlot
+        val startsBefore = starts.size
+
+        pa.moveToNext()
+        assertEquals(listOf(a.playbackId), completions)
+        assertEquals("the clip that ended is taken out", 1, pa.playlist.size)
+        assertEquals("not played yet, so not reported", startsBefore, starts.size)
+        assertTrue(engine.canPlay(b.playbackId))
+
+        engine.play(b)
+        pa.releaseFrame()
+        idle(10)
+
+        assertEquals(0, pa.nextSeeks)
+        assertEquals(b.playbackId, starts.last().first)
+        assertEquals(shown, engine.renderState.activeSlot)
+    }
+
+    @Test
+    fun `with reuseDecoder a play just before the end lets the clip play on into the queued one`() {
+        start(GaplessVideoConfig(reuseDecoder = true))
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        pa.ready()
+        val b = video("b")
+        engine.prepare(b)
+        pa.position = pa.duration - 200
+
+        engine.play(b)
+        assertEquals(0, pa.nextSeeks)
+        pa.moveToNext()
+        pa.releaseFrame()
+        idle(10)
+
+        assertEquals(listOf(a.playbackId), completions)
+        assertEquals(b.playbackId, starts.last().first)
+    }
+
+    @Test
+    fun `with reuseDecoder a play well before the end cuts to the queued clip at once`() {
+        start(GaplessVideoConfig(reuseDecoder = true))
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        pa.ready()
+        val b = video("b")
+        engine.prepare(b)
+        pa.position = 1_000
+
+        engine.play(b)
+        pa.releaseFrame()
+        idle(10)
+
+        assertEquals(1, pa.nextSeeks)
+        assertEquals(b.playbackId, starts.last().first)
+        assertTrue("a clip cut short isn't reported as completed", completions.isEmpty())
+    }
+
+    @Test
+    fun `with reuseDecoder streams and a change of sound take the usual way`() {
+        start(GaplessVideoConfig(reuseDecoder = true))
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+
+        val hls = PlaybackItem.Video("https://example.com/b.m3u8", "application/x-mpegurl").apply { assetId = "b" }
+        engine.prepare(hls)
+        assertEquals(1, pa.playlist.size)
+        assertNotNull(playerOf(hls))
+
+        val loud = PlaybackItem.Video("https://example.com/c.mp4", "video/mp4", volume = 1f).apply { assetId = "c" }
+        engine.prepare(loud)
+        assertEquals(1, pa.playlist.size)
+        assertNotNull(playerOf(loud))
+    }
+
+    @Test
+    fun `with reuseDecoder a queued clip that fails to load is reported and the clip on screen plays on`() {
+        start(GaplessVideoConfig(reuseDecoder = true))
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        pa.ready()
+        engine.prepare(video("b"))
+        val prepares = pa.prepares
+
+        pa.errorAhead(1)
+
+        assertEquals(listOf("b"), preloadErrors)
+        assertTrue(errors.isEmpty())
+        assertEquals(1, pa.playlist.size)
+        assertEquals(prepares + 1, pa.prepares)
+        assertFalse(engine.isNextReady)
+    }
+
+    @Test
+    fun `with reuseDecoder a clip prepared after the one on screen ended takes the other slot`() {
+        start(GaplessVideoConfig(reuseDecoder = true))
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        pa.end()
+        val b = video("b")
+
+        engine.prepare(b)
+
+        assertEquals(1, pa.playlist.size)
+        assertNotSame(pa, playerOf(b))
+    }
+
+    @Test
+    fun `without reuseDecoder the next file is staged in the other slot`() {
+        start()
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        val b = video("b")
+        engine.prepare(b)
+        assertEquals(1, pa.playlist.size)
+        assertNotSame(pa, playerOf(b))
+    }
+
+    @Test
     fun `on TextureViews a clip of no declared size keeps its hidden slot's layout`() {
         start()
         val size = ContentSize(1920f, 1080f)
@@ -1797,6 +1948,11 @@ class DualVideoStateMachineTest {
         /** Set when the engine built the clip's source itself and didn't leave it to the player. */
         var mediaSource: MediaSource? = null
         var seekable = true
+        /** The player's list of clips, of which [index] is the one playing. */
+        val playlist = mutableListOf<MediaItem>()
+        var index = 0
+        var pauseAtEnd = false
+        var nextSeeks = 0
         val videoOff: Boolean get() = C.TRACK_TYPE_VIDEO in params.disabledTrackTypes
         val audioOff: Boolean get() = C.TRACK_TYPE_AUDIO in params.disabledTrackTypes
 
@@ -1837,20 +1993,44 @@ class DualVideoStateMachineTest {
             every { mock.trackSelectionParameters = any() } answers { params = firstArg() }
             every { mock.setMediaItem(any<MediaItem>()) } answers {
                 mediaItem = firstArg()
+                playlist.clear(); playlist += firstArg<MediaItem>(); index = 0
                 mediaSource = null
                 preparesSinceMedia = 0
             }
             every { mock.setMediaItem(any<MediaItem>(), any<Long>()) } answers {
                 mediaItem = firstArg()
+                playlist.clear(); playlist += firstArg<MediaItem>(); index = 0
                 position = secondArg()
                 preparesSinceMedia = 0
             }
             every { mock.setMediaSource(any<MediaSource>()) } answers {
                 mediaSource = firstArg()
                 mediaItem = mediaSource?.mediaItem
+                playlist.clear(); mediaItem?.let { playlist += it }; index = 0
                 preparesSinceMedia = 0
             }
-            every { mock.clearMediaItems() } answers { mediaItem = null }
+            every { mock.clearMediaItems() } answers { mediaItem = null; playlist.clear(); index = 0 }
+            every { mock.addMediaItem(any<MediaItem>()) } answers { playlist += firstArg<MediaItem>() }
+            every { mock.mediaItemCount } answers { playlist.size }
+            every { mock.getMediaItemAt(any()) } answers { playlist[firstArg()] }
+            every { mock.currentMediaItemIndex } answers { index }
+            every { mock.removeMediaItem(any()) } answers {
+                val i = firstArg<Int>()
+                playlist.removeAt(i)
+                if (i < index) index--
+            }
+            every { mock.removeMediaItems(any(), any()) } answers {
+                val from = firstArg<Int>()
+                val to = secondArg<Int>()
+                repeat(to - from) { playlist.removeAt(from) }
+                if (index >= to) index -= to - from
+            }
+            every { mock.pauseAtEndOfMediaItems } answers { pauseAtEnd }
+            every { mock.pauseAtEndOfMediaItems = any() } answers { pauseAtEnd = firstArg() }
+            every { mock.seekToNextMediaItem() } answers {
+                nextSeeks++
+                moveToNext(Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
+            }
             every { mock.setPlaybackSpeed(any()) } answers { speed = firstArg() }
             every { mock.playbackParameters } answers { PlaybackParameters(speed) }
             every { mock.seekTo(any<Long>()) } answers {
@@ -1862,6 +2042,33 @@ class DualVideoStateMachineTest {
         }
 
         fun firstFrame() = listener.onRenderedFirstFrame()
+
+        /** The player moves on to the next clip in its list. */
+        fun moveToNext(reason: Int = Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+            index++
+            mediaItem = playlist[index]
+            position = 0L
+            listener.onMediaItemTransition(mediaItem, reason)
+        }
+
+        /** An error loading the clip at [item] in the list, ahead of the one playing. */
+        fun errorAhead(item: Int) {
+            val uids = playlist.indices.map { Any() }
+            every { mock.currentTimeline } returns object : Timeline() {
+                override fun getWindowCount() = uids.size
+                override fun getWindow(windowIndex: Int, window: Window, defaultPositionProjectionUs: Long) = window
+                override fun getPeriodCount() = uids.size
+                override fun getPeriod(periodIndex: Int, period: Period, setIds: Boolean) =
+                    period.set(uids[periodIndex], uids[periodIndex], periodIndex, C.TIME_UNSET, 0L)
+                override fun getIndexOfPeriod(uid: Any) = uids.indexOf(uid)
+                override fun getUidOfPeriod(periodIndex: Int) = uids[periodIndex]
+            }
+            val source = ExoPlaybackException.createForSource(IOException("not found"), PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
+            // Media3 sets the period on its own errors only.
+            val copy = ExoPlaybackException::class.java.getDeclaredMethod("copyWithMediaPeriodId", MediaSource.MediaPeriodId::class.java)
+            copy.isAccessible = true
+            fire(copy.invoke(source, MediaSource.MediaPeriodId(uids[item])) as ExoPlaybackException)
+        }
 
         /** The player has opened its video decoder. */
         fun decoderOpened(name: String = "decoder") =

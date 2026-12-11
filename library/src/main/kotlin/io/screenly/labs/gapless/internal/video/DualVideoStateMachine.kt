@@ -12,11 +12,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Timeline
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import io.screenly.labs.gapless.GaplessVideoConfig
@@ -131,6 +134,19 @@ internal class DualVideoStateMachine(
     // Per slot: when its video decoder last opened, zero while it has none.
     private val decoderOpenedAt = LongArray(2)
 
+    // With GaplessVideoConfig.reuseDecoder: the clip staged behind the one on screen, in the same
+    // player, and whether it has been played. Played or not, the player plays on into it when the
+    // clip before ends: paused there, it would stop decoding ahead, and the cut would hold the
+    // last frame for a quarter of a second and skip the new clip's first frames.
+    private var queued: PlaybackItem.Video? = null
+    private var queuedPlayed = false
+
+    // A queued clip the player moved on to before it was played; its start is reported once it is.
+    private var playedOnto: PlaybackItem.Video? = null
+
+    // Per slot: a clip cut away from on a shared SurfaceView, paused until its slot is cleared.
+    private val holding = BooleanArray(2)
+
     private val slots = object : VideoSlots {
         override val released get() = this@DualVideoStateMachine.released
         override val currentSlot get() = this@DualVideoStateMachine.currentSlot
@@ -225,10 +241,15 @@ internal class DualVideoStateMachine(
     var onOverLimitCallback: ((playbackId: UUID) -> Unit)? = null
 
     val isNextReady: Boolean
-        get() = ready(inactiveSlot)
+        get() = queued != null || playedOnto != null || ready(inactiveSlot)
 
-    /** Whether a clip can be put on screen here within the shared budget. See [DecoderLeases.canPlay]. */
-    fun canPlay(): Boolean = leases.canPlay()
+    /**
+     * Whether the clip with [playbackId] can be put on screen here within the shared budget. A clip
+     * queued on the decoder of the clip on screen needs no other. See [DecoderLeases.canPlay].
+     */
+    fun canPlay(playbackId: UUID? = null): Boolean =
+        (playbackId != null && (queued?.playbackId == playbackId || playedOnto?.playbackId == playbackId)) ||
+            leases.canPlay()
 
     @Composable
     fun Content(modifier: Modifier, visible: Boolean) {
@@ -238,11 +259,60 @@ internal class DualVideoStateMachine(
     // --- Staging a clip ---
 
     fun prepare(item: PlaybackItem.Video) {
+        if (queue(item)) return
+        unqueue()
         load(inactiveSlot, item)
+    }
+
+    /**
+     * With [GaplessVideoConfig.reuseDecoder], queues [item] behind the clip on screen in the same
+     * player, which keeps its decoder for it when the formats allow. Returns false for a clip that
+     * takes the usual way: staged in the other slot.
+     */
+    private fun queue(item: PlaybackItem.Video): Boolean {
+        if (!config.reuseDecoder || retired || pendingFlip != -1 || queuedPlayed) return false
+        val slot = currentSlot
+        val playing = items[slot] ?: return false
+        if (deferred[slot] || !isProgressive(playing) || !isProgressive(item)) return false
+        // The player loads both clips with one set of headers, and switches audio on or off for
+        // both at once.
+        if (playing.requestHeaders != item.requestHeaders) return false
+        if ((playing.volume <= 0f) != (item.volume <= 0f)) return false
+        val p = players[slot]
+        // An ended player doesn't move on by itself; the clip takes the other slot.
+        if (p.playbackState == Player.STATE_IDLE || p.playbackState == Player.STATE_ENDED) return false
+        if (queued?.playbackId == item.playbackId) return true
+        unqueue()
+        // A clip staged in the other slot holds a decoder this one doesn't need. One still held
+        // on a shared surface after a cut is cleared on its own; see releaseSlot().
+        val other = inactiveSlot
+        if (items[other] != null && !holding[other]) clearSlot(other, keepFrame = true)
+        p.addMediaItem(buildMediaItem(item))
+        queued = item
+        return true
+    }
+
+    /** Takes the queued clip, if any, out of the player of the clip on screen. */
+    private fun unqueue() {
+        val item = queued ?: return
+        queued = null
+        queuedPlayed = false
+        val p = players[currentSlot]
+        val index = indexOf(p, item)
+        if (index >= 0 && index != p.currentMediaItemIndex) p.removeMediaItem(index)
+    }
+
+    private fun indexOf(p: ExoPlayer, item: PlaybackItem.Video): Int {
+        val id = item.playbackId.toString()
+        return (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == id } ?: -1
     }
 
     /** Lets go of the staged clip with [playbackId], which is not going to be played. */
     fun dropStaged(playbackId: UUID) {
+        if (queued?.playbackId == playbackId) {
+            unqueue()
+            return
+        }
         val slot = inactiveSlot
         if (items[slot]?.playbackId == playbackId) clearSlot(slot, keepFrame = true)
     }
@@ -253,10 +323,16 @@ internal class DualVideoStateMachine(
         if (replaced != item.playbackId && hardCuts.isOnTrial(replaced)) {
             hardCuts.endTrial("the parked clip was replaced before its cut")
         }
+        if (slot == currentSlot) {
+            queued = null
+            queuedPlayed = false
+            playedOnto = null
+        }
         slotGeneration[slot]++
         retries.reset(slot)
         items[slot] = item
         deferred[slot] = false
+        holding[slot] = false
         leases.release(slot)
         setReady(slot, false)
         lastFrameAt[slot].set(0L)
@@ -388,6 +464,17 @@ internal class DualVideoStateMachine(
     // --- Cutting to a clip ---
 
     fun play(item: PlaybackItem.Video) {
+        if (playedOnto?.playbackId == item.playbackId && !retired) {
+            playedOnto = null
+            expectQueuedStart(currentSlot, item)
+            return
+        }
+        playedOnto = null
+        if (queued?.playbackId == item.playbackId && !retired) {
+            playQueued()
+            return
+        }
+        unqueue()
         val target = inactiveSlot
         val old = currentSlot
         // Whether a clip of this engine is what the layer shows now, to be cut away from.
@@ -435,6 +522,53 @@ internal class DualVideoStateMachine(
         surfaces.settle(target)
         syncViews()
         releaseSlot(old)
+    }
+
+    /**
+     * Plays the clip queued behind the one on screen. One whose clip ends within [QUEUE_WAIT_MS]
+     * is left to play on into it, which loses no frame. Otherwise the cut is now: a seek to it, on
+     * the same decoder. [onMediaItemTransition] takes it from there.
+     */
+    private fun playQueued() {
+        val p = players[currentSlot]
+        queuedPlayed = true
+        val remaining = if (p.duration == C.TIME_UNSET) Long.MAX_VALUE else p.duration - p.currentPosition
+        if (remaining > QUEUE_WAIT_MS) p.seekToNextMediaItem()
+        p.playWhenReady = true
+    }
+
+    /** The start of [item], now playing in [slot], is to be reported, and its timeline kept. */
+    private fun expectQueuedStart(slot: Int, item: PlaybackItem.Video) {
+        starts.expect(slot, item.playbackId, afterReady = false)
+        if (item.timeline != null) timeline.start(slot) else timeline.stop()
+    }
+
+    /** [slot]'s player moved on to another clip in its list: the queued one, if it's that. */
+    private fun onMediaItemTransition(slot: Int, mediaItem: MediaItem?, reason: Int) {
+        val item = queued ?: return
+        if (slot != currentSlot || mediaItem?.mediaId != item.playbackId.toString()) return
+        val played = queuedPlayed
+        queued = null
+        queuedPlayed = false
+        // The clip before reached its end, unless it was cut short.
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) onPlaybackEnded(slot)
+        val p = players[slot]
+        // The clip that ended is done with.
+        if (p.currentMediaItemIndex > 0) p.removeMediaItems(0, p.currentMediaItemIndex)
+        slotGeneration[slot]++
+        retries.reset(slot)
+        items[slot] = item
+        p.volume = item.volume
+        large[slot] = LargeVideoGuard.isLarge(item.sizeHint)
+        syncLarge(slot)
+        // Equal to what is set already when the clips are alike, which changes nothing on screen.
+        item.sizeHint?.let { setSize(slot, it) }
+        setFraming(slot, item.framing)
+        watchdog.reset()
+        watchdog.start()
+        hardCuts.onCut()
+        // Not played yet: the host is told it started once it is, dated from when it did.
+        if (played) expectQueuedStart(slot, item) else playedOnto = item
     }
 
     /**
@@ -588,8 +722,14 @@ internal class DualVideoStateMachine(
      * brings its own layout.
      */
     private fun clearSlot(slot: Int, keepFrame: Boolean) {
+        if (slot == currentSlot) {
+            queued = null
+            queuedPlayed = false
+            playedOnto = null
+        }
         slotGeneration[slot]++
         items[slot] = null
+        holding[slot] = false
         requestHeaders.set(slot, emptyMap())
         deferred[slot] = false
         large[slot] = null
@@ -629,6 +769,7 @@ internal class DualVideoStateMachine(
             return
         }
         players[slot].pause()
+        holding[slot] = true
         starts.stopWatching(slot)
         timeline.stopIfOn(slot)
         // Its decoder stays open a moment longer, but it no longer plays; let others count on it.
@@ -662,6 +803,9 @@ internal class DualVideoStateMachine(
             return
         }
         retired = true
+        queued = null
+        queuedPlayed = false
+        playedOnto = null
         forgetCut()
         releaseSlot(0)
         releaseSlot(1)
@@ -705,6 +849,10 @@ internal class DualVideoStateMachine(
     private fun onPlayerError(slot: Int, error: PlaybackException) {
         val item = items[slot] ?: return
         val message = error.message ?: error.errorCodeName
+        if (slot == currentSlot && isForQueued(slot, error)) {
+            onQueuedFailed(slot, error.errorCodeName, message)
+            return
+        }
         Log.w(VIDEO_TAG, "Slot $slot (${item.assetId}): ${error.errorCodeName}: $message")
         val code = error.errorCode
 
@@ -745,6 +893,40 @@ internal class DualVideoStateMachine(
             ErrorAction.FATAL -> Unit
         }
         fail(slot, message)
+    }
+
+    /** Whether [error] came from the clip queued behind the one on [slot], which the player loads ahead. */
+    @OptIn(UnstableApi::class)
+    private fun isForQueued(slot: Int, error: PlaybackException): Boolean {
+        val item = queued ?: return false
+        val period = (error as? ExoPlaybackException)?.mediaPeriodId ?: return false
+        val p = players[slot]
+        val timeline = p.currentTimeline
+        val index = timeline.getIndexOfPeriod(period.periodUid)
+        if (index < 0) return false
+        val window = timeline.getPeriod(index, Timeline.Period()).windowIndex
+        return window != p.currentMediaItemIndex && window == indexOf(p, item)
+    }
+
+    /**
+     * The queued clip failed while the player loaded it ahead, which stops the clip on screen too.
+     * One already played fails as a played clip does, on the frozen frame of the one before. One
+     * still only staged is reported as a staged clip that failed, and the clip on screen plays on
+     * from where it stopped.
+     */
+    private fun onQueuedFailed(slot: Int, code: String, message: String) {
+        val item = queued ?: return
+        val played = queuedPlayed
+        Log.w(VIDEO_TAG, "Slot $slot (${item.assetId}, queued): $code: $message")
+        unqueue()
+        val p = players[slot]
+        if (played) {
+            watchdog.stop()
+            onErrorCallback?.invoke(message)
+        } else {
+            p.prepare()
+            onPreloadErrorCallback?.invoke(item.assetId, message)
+        }
     }
 
     /**
@@ -820,7 +1002,12 @@ internal class DualVideoStateMachine(
             players[slot].prepare()
             return
         }
-        // Last attempt: a codec or renderer can be left in a state only a new player clears.
+        // Last attempt: a codec or renderer can be left in a state only a new player clears. The
+        // new player gets the one clip; a clip queued behind it takes the usual way when played.
+        if (slot == currentSlot) {
+            queued = null
+            queuedPlayed = false
+        }
         val old = players[slot]
         val position = old.currentPosition
         val playWhenReady = old.playWhenReady
@@ -974,6 +1161,10 @@ internal class DualVideoStateMachine(
                     }
                     override fun onTracksChanged(tracks: Tracks) = onTracksChanged(slot, tracks)
                     override fun onPlayerError(error: PlaybackException) = onPlayerError(slot, error)
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        if (players[slot] === this@apply) onMediaItemTransition(slot, mediaItem, reason)
+                    }
+
                 })
             }
 
@@ -986,5 +1177,8 @@ internal class DualVideoStateMachine(
         const val SHAPE_TOLERANCE = 0.02f
         const val FIRST_FRAME_TIMEOUT_MS = 5_000L
         const val FIRST_FRAME_POLL_MS = 1_000L
+
+        /** How close to its end a clip plays on into the clip queued behind it, rather than cut. */
+        const val QUEUE_WAIT_MS = 500L
     }
 }

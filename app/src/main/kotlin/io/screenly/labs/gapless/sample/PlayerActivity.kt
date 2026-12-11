@@ -63,6 +63,7 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_HOLD_MS = "holdMs"
         const val EXTRA_FALLBACK = "fallback"
         const val EXTRA_DECODERS = "decoders"
+        const val EXTRA_REUSE = "reuse"
         const val EXTRA_REJECT_OVER_LIMIT = "rejectOverLimit"
         const val EXTRA_ROTATION = "rotation"
         const val EXTRA_PLAYLIST2 = "playlist2"
@@ -212,6 +213,8 @@ class PlayerActivity : ComponentActivity() {
         rejectOverDecoderLimit = intent.getBooleanExtra(EXTRA_REJECT_OVER_LIMIT, false),
         // Video on SurfaceViews, which a busy page can't slow down. Only when not rotated.
         surfaceView = intent.getBooleanExtra(EXTRA_SURFACE, false),
+        // true: a file after a file plays on the same decoder when it can.
+        reuseDecoder = intent.getBooleanExtra(EXTRA_REUSE, false),
         // maxBufferMs >= the clip length so ExoPlayer can preload the next clip across the
         // whole slot instead of only its final few seconds.
         minBufferMs = 2_000,

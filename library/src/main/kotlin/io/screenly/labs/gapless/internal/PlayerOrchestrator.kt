@@ -294,7 +294,7 @@ internal class PlayerOrchestrator(
             onError?.invoke(message)
             return
         }
-        if (item is PlaybackItem.Video && decoderBudget != null && !videoEngine().canPlay()) {
+        if (item is PlaybackItem.Video && decoderBudget != null && !videoEngine().canPlay(item.playbackId)) {
             // Checked before anything on screen is touched, so the layer keeps what it shows.
             val limit = decoderBudget.maxVideoDecoders
             val message = "No video decoder is free: all $limit allowed by maxVideoDecoders are in use"
