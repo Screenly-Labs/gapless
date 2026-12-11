@@ -145,7 +145,11 @@ internal class DualVideoStateMachine(
     private val surfaces: VideoSurfaces =
         if (surfaceView) SharedSurface(context, slots, handler) else TextureSurfaces(context)
 
-    private val starts = StartWatch(slots, handler) { playbackId, startedAt ->
+    private val starts = StartWatch(
+        slots,
+        handler,
+        afterFramesShown = { slot, then -> surfaces.afterFramesShown(slot, FRAMES_BEFORE_START_REPORT, then) },
+    ) { playbackId, startedAt ->
         onStartedCallback?.invoke(playbackId, startedAt)
     }
 
@@ -262,7 +266,11 @@ internal class DualVideoStateMachine(
         // During a hard cut the inactive slot is still the one on screen; leave its layout alone.
         val frozen = isFrozen(slot)
         if (!frozen) {
-            setSize(slot, item.sizeHint)
+            // A clip of no declared size keeps the slot's layout until the decoder reports its
+            // size: the slot is hidden until its cut, and clearing the size would lay the layer
+            // out twice while the clip on screen plays, costing a slow TV frames of it. Only a
+            // slot that holds no layout of a clip's waits without one.
+            if (item.sizeHint != null || !surfaces.drawnByApp) setSize(slot, item.sizeHint)
             setFraming(slot, item.framing)
         }
         surfaces.ensureOwnView(slot, keepShown = frozen)
@@ -397,8 +405,19 @@ internal class DualVideoStateMachine(
         // A parked clip has no tracks to render, so it is ready at once and its clock would run
         // while hardCut() rebinds the views and opens its decoder: the frames due by then would be
         // skipped. hardCut() starts it once its first frame is drawn.
-        if (!deferred[target]) p.playWhenReady = true
-        starts.expect(target, item.playbackId, afterReady = startsOver)
+        if (!deferred[target]) {
+            // A staged clip on a TextureView is shown once the window draws the swap of views, and
+            // a slow TV took 60 to 100 ms to get there. Running meanwhile, the clip released frames
+            // that no draw picked up: it went from its first frame to its fourth. It waits on its
+            // first frame until the swap is drawn, then runs.
+            val generation = slotGeneration[target]
+            surfaces.afterNextDraw {
+                if (!released && slotGeneration[target] == generation && target == currentSlot) {
+                    players[target].playWhenReady = true
+                }
+            }
+        }
+        starts.expect(target, item.playbackId, afterReady = startsOver, afterShown = surfaces.drawnByApp)
         currentSlot = target
         watchdog.reset()
         watchdog.start()
@@ -453,7 +472,7 @@ internal class DualVideoStateMachine(
         leases.acquire(to, playing = true)
         // The decoder shows the clip's first frame while the clip is still buffering, up to half
         // a second before it runs. The start is the first frame released once it is ready.
-        starts.expect(to, item.playbackId, afterReady = true)
+        starts.expect(to, item.playbackId, afterReady = true, afterShown = surfaces.drawnByApp)
         // The parked clip has its source open with every track off, and a player with nothing to
         // render is ready at once: playing, its clock would run while the decoder opens, and the
         // frames due by then would be skipped, half a second of them on a TV. It waits paused on
@@ -604,7 +623,9 @@ internal class DualVideoStateMachine(
      */
     private fun releaseSlot(slot: Int) {
         if (!surfaces.shared) {
-            clearSlot(slot, keepFrame = false)
+            // Its view is hidden now, and keeps its layout until a clip is staged in it. Clearing
+            // it here would lay the layer out again at the moment the new clip starts.
+            clearSlot(slot, keepFrame = true)
             return
         }
         players[slot].pause()
@@ -957,6 +978,9 @@ internal class DualVideoStateMachine(
             }
 
     private companion object {
+        /** Frames a TextureView shows after a hard cut before the clip's start is reported. */
+        const val FRAMES_BEFORE_START_REPORT = 3
+
         const val SURFACE_HOLD_MS = 500L
         const val CUT_RETRY_DELAY_MS = 150L
         const val SHAPE_TOLERANCE = 0.02f

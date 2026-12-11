@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -78,6 +79,12 @@ internal fun DualVideoPlayer(
             )
             return@Box
         }
+        // Which view is on screen is read only where the views are drawn, not here: a gapless cut
+        // changes nothing else, so it costs a redraw of two layers, not a recomposition and a new
+        // layout of the layer. On a slow TV that took 100 ms of the main thread, and a TextureView
+        // takes no new frame while the main thread is busy: the new clip lost its next three.
+        val activeView by rememberUpdatedState(state.viewOf(state.activeSlot))
+        val shown by rememberUpdatedState(visible)
         // During a hard cut both slots are on one view: the outgoing clip's frozen frame, until the
         // incoming clip draws over it. The view then shows whichever slot is active.
         val active = state.activeSlot
@@ -87,12 +94,12 @@ internal fun DualVideoPlayer(
                 state.viewOf(1 - active) -> 1 - active
                 else -> -1
             }
-            VideoSlot(
+            val isShown = remember(view) { { shown && activeView == view } }
+            TextureSlot(
                 view = if (view == 0) state.viewA else state.viewB,
                 size = state.sizeOf(slot),
                 framing = state.framingOf(slot),
-                isActive = visible && slot == active,
-                surfaceView = false,
+                isShown = isShown,
                 showPicture = slot != state.blankSlot,
             )
         }
@@ -143,29 +150,54 @@ internal fun VideoSlot(
             .background(Color(framing.backgroundColor))
             .clipToBounds(),
     ) {
-        // Clipped to the video's own box, not only to the placement. Some decoders hand over a
-        // buffer larger than the picture, and a TextureView can draw the unused part, which shows
-        // as a green band, past its own edge: seen beside portrait video on a Fire TV Stick 4K.
-        Box(
-            modifier = Modifier
-                .fitted(size, framing.fit)
-                .clipToBounds()
-                .graphicsLayer { alpha = if (showPicture) 1f else 0f },
-        ) {
-            AndroidView(
-                factory = {
-                    // A view moves between holders when the engine is recomposed elsewhere.
-                    (view.parent as? ViewGroup)?.removeView(view)
-                    view.apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        )
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+        VideoView(view, size, framing, showPicture)
+    }
+}
+
+@Composable
+private fun VideoView(view: View, size: ContentSize?, framing: Framing, showPicture: Boolean) {
+    // Clipped to the video's own box, not only to the placement. Some decoders hand over a
+    // buffer larger than the picture, and a TextureView can draw the unused part, which shows
+    // as a green band, past its own edge: seen beside portrait video on a Fire TV Stick 4K.
+    Box(
+        modifier = Modifier
+            .fitted(size, framing.fit)
+            .clipToBounds()
+            .graphicsLayer { alpha = if (showPicture) 1f else 0f },
+    ) {
+        AndroidView(
+            factory = {
+                // A view moves between holders when the engine is recomposed elsewhere.
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/** A slot on a TextureView. [isShown] is read only when the slot is drawn; see [DualVideoPlayer]. */
+@Composable
+private fun TextureSlot(
+    view: View,
+    size: ContentSize?,
+    framing: Framing,
+    isShown: () -> Boolean,
+    showPicture: Boolean,
+) {
+    Box(
+        modifier = Modifier
+            .placed(framing.placement)
+            .graphicsLayer { alpha = if (isShown()) 1f else 0f }
+            .background(Color(framing.backgroundColor))
+            .clipToBounds(),
+    ) {
+        VideoView(view, size, framing, showPicture)
     }
 }
 

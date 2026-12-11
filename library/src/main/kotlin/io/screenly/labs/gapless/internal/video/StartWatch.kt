@@ -18,6 +18,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class StartWatch(
     private val slots: VideoSlots,
     private val handler: Handler,
+    /** Runs the block once [slot]'s view has shown a few of its frames; see [expect]. */
+    private val afterFramesShown: (slot: Int, then: () -> Unit) -> Unit = { _, then -> then() },
     /** The clip started; startedAt is the wall-clock time its position was zero. */
     private val onStarted: (playbackId: UUID, startedAt: Long) -> Unit,
 ) {
@@ -31,13 +33,23 @@ internal class StartWatch(
     // Per slot: start watching frames once the player is ready, not before.
     private val whenReady = booleanArrayOf(false, false)
 
+    // Per slot: report only once the view has shown some of the clip's frames.
+    private val whenShown = booleanArrayOf(false, false)
+
     /**
      * [slot]'s clip was played and its start is to be reported. With [afterReady] only frames
      * released once the player is next ready count.
+     *
+     * With [afterShown] the start is reported once the view has shown a few of the clip's frames,
+     * still dated from when the clip started. An app reacts to a start with work of its own on
+     * the main thread, preparing the next asset and redrawing; a TextureView only takes a new
+     * frame when the app draws, so that work right at the start of a hard cut cost the clip its
+     * next three to five frames on a TCL TV.
      */
-    fun expect(slot: Int, playbackId: UUID, afterReady: Boolean) {
+    fun expect(slot: Int, playbackId: UUID, afterReady: Boolean, afterShown: Boolean = false) {
         awaiting = playbackId
         whenReady[slot] = afterReady
+        whenShown[slot] = afterShown
         watchFrames[slot].set(!afterReady)
     }
 
@@ -63,6 +75,7 @@ internal class StartWatch(
     fun forget(slot: Int) {
         watchFrames[slot].set(false)
         whenReady[slot] = false
+        whenShown[slot] = false
     }
 
     /** No start is expected any more. */
@@ -73,6 +86,11 @@ internal class StartWatch(
     private fun report(slot: Int) {
         val id = slots.item(slot)?.playbackId ?: return
         if (id != awaiting || slot != slots.currentSlot) return
+        if (whenShown[slot]) {
+            whenShown[slot] = false
+            afterFramesShown(slot) { report(slot) }
+            return
+        }
         awaiting = null
         val position = slots.player(slot).currentPosition.coerceAtLeast(0L)
         onStarted(id, System.currentTimeMillis() - position)
