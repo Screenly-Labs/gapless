@@ -510,7 +510,12 @@ internal class WebStateMachine(
         commitDeferred?.cancel()
         clear()
         for (slot in views.indices) {
-            views[slot]?.destroy()
+            val view = views[slot] ?: continue
+            // Destroyed while still in the window, the WebView took down the renderer it shares
+            // with the WebViews of the players that replace these ones: their page then failed
+            // with "renderer gone" on a TCL TV each time the players were rebuilt.
+            (view.parent as? ViewGroup)?.removeView(view)
+            view.destroy()
             views[slot] = null
         }
         publishViews()
