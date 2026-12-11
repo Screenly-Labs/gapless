@@ -768,7 +768,7 @@ public class GaplessController(
     }
 
     private companion object {
-        const val READY_POLL_MS = 50L
+        const val READY_POLL_MS = 16L // a frame at 60 Hz: the cut follows readiness by at most that
         const val EVENT_BUFFER = 64
     }
 }

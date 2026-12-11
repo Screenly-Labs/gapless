@@ -40,7 +40,8 @@ internal fun RotatedContainer(
             }
     ) {
         Box(
-            modifier = modifier.fillMaxSize().background(Color.Black),
+            // No background of its own: the outer box has already filled the same area with black.
+            modifier = modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
             content()
