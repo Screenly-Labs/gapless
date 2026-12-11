@@ -144,6 +144,10 @@ internal class DualVideoStateMachine(
     // A queued clip the player moved on to before it was played; its start is reported once it is.
     private var playedOnto: PlaybackItem.Video? = null
 
+    // A clip opened in the other slot with its tracks off, to read its formats before deciding
+    // whether it can be queued behind the clip on screen; see onTracksChanged.
+    private var probing: PlaybackItem.Video? = null
+
     // Per slot: a clip cut away from on a shared SurfaceView, paused until its slot is cleared.
     private val holding = BooleanArray(2)
 
@@ -259,17 +263,24 @@ internal class DualVideoStateMachine(
     // --- Staging a clip ---
 
     fun prepare(item: PlaybackItem.Video) {
-        if (queue(item)) return
+        if (queued?.playbackId == item.playbackId && canQueue(item)) return
+        if (probing?.playbackId == item.playbackId && isProbing(item)) return
         unqueue()
+        probing = null
+        if (canQueue(item)) {
+            // Its formats decide; the other slot reads them without opening a decoder.
+            load(inactiveSlot, item, probe = true)
+            return
+        }
         load(inactiveSlot, item)
     }
 
     /**
-     * With [GaplessVideoConfig.reuseDecoder], queues [item] behind the clip on screen in the same
-     * player, which keeps its decoder for it when the formats allow. Returns false for a clip that
-     * takes the usual way: staged in the other slot.
+     * Whether, with [GaplessVideoConfig.reuseDecoder], [item] could be queued behind the clip on
+     * screen in the same player, formats aside. A clip that can't takes the usual way: staged in
+     * the other slot.
      */
-    private fun queue(item: PlaybackItem.Video): Boolean {
+    private fun canQueue(item: PlaybackItem.Video): Boolean {
         if (!config.reuseDecoder || retired || pendingFlip != -1 || queuedPlayed) return false
         val slot = currentSlot
         val playing = items[slot] ?: return false
@@ -280,15 +291,42 @@ internal class DualVideoStateMachine(
         if ((playing.volume <= 0f) != (item.volume <= 0f)) return false
         val p = players[slot]
         // An ended player doesn't move on by itself; the clip takes the other slot.
-        if (p.playbackState == Player.STATE_IDLE || p.playbackState == Player.STATE_ENDED) return false
-        if (queued?.playbackId == item.playbackId) return true
+        return p.playbackState != Player.STATE_IDLE && p.playbackState != Player.STATE_ENDED
+    }
+
+    private fun isProbing(item: PlaybackItem.Video): Boolean {
+        val slot = inactiveSlot
+        return items[slot]?.playbackId == item.playbackId && deferred[slot]
+    }
+
+    /** Queues [item] behind the clip on screen, in the same player. */
+    private fun queue(item: PlaybackItem.Video) {
         unqueue()
         // A clip staged in the other slot holds a decoder this one doesn't need. One still held
         // on a shared surface after a cut is cleared on its own; see releaseSlot().
         val other = inactiveSlot
         if (items[other] != null && !holding[other]) clearSlot(other, keepFrame = true)
-        p.addMediaItem(buildMediaItem(item))
+        players[currentSlot].addMediaItem(buildMediaItem(item))
         queued = item
+    }
+
+    /**
+     * The clip being probed in [slot] listed its tracks. It is queued if it can play on the
+     * decoders of the clip on screen, and otherwise staged in [slot] as usual. Returns false
+     * while the tracks don't tell yet.
+     */
+    private fun decideProbe(slot: Int, tracks: Tracks): Boolean {
+        val item = probing ?: return false
+        if (slot != inactiveSlot || !isProbing(item)) return false
+        val p = players[currentSlot]
+        val shares = sharesDecoders(p.videoFormat, p.audioFormat, tracks, muted = item.volume <= 0f) ?: return false
+        probing = null
+        if (shares && canQueue(item)) {
+            queue(item)
+        } else {
+            Log.i(VIDEO_TAG, "Slot $slot (${item.assetId}): formats differ from the clip on screen; staged on its own decoder")
+            load(slot, item)
+        }
         return true
     }
 
@@ -317,8 +355,11 @@ internal class DualVideoStateMachine(
         if (items[slot]?.playbackId == playbackId) clearSlot(slot, keepFrame = true)
     }
 
-    /** Loads [item] into [slot], paused. A clip that gets no decoder yet is parked for a hard cut. */
-    private fun load(slot: Int, item: PlaybackItem.Video) {
+    /**
+     * Loads [item] into [slot], paused. A clip that gets no decoder yet is parked for a hard cut.
+     * With [probe] it is only opened, with its tracks off, so its formats can be read.
+     */
+    private fun load(slot: Int, item: PlaybackItem.Video, probe: Boolean = false) {
         val replaced = items[slot]?.playbackId
         if (replaced != item.playbackId && hardCuts.isOnTrial(replaced)) {
             hardCuts.endTrial("the parked clip was replaced before its cut")
@@ -373,6 +414,12 @@ internal class DualVideoStateMachine(
             true -> !guard.hasRoom(largeHolders[slot])
             null -> guard.anyHeldBesides(listOf(largeHolders[slot]))
             false -> false
+        }
+        if (probe) {
+            probing = item
+            deferred[slot] = true
+            openAhead(slot)
+            return
         }
         if (heldBack || (hardCuts.on && behindAnother) || !leases.acquire(slot, playing = !behindAnother)) {
             // Reported ready so the cut is not held up; play() opens the decoder once the
@@ -470,6 +517,8 @@ internal class DualVideoStateMachine(
             return
         }
         playedOnto = null
+        // Played before its formats were read: it is opened at the cut, as a parked clip is.
+        probing = null
         if (queued?.playbackId == item.playbackId && !retired) {
             playQueued()
             return
@@ -806,6 +855,7 @@ internal class DualVideoStateMachine(
         queued = null
         queuedPlayed = false
         playedOnto = null
+        probing = null
         forgetCut()
         releaseSlot(0)
         releaseSlot(1)
@@ -967,6 +1017,7 @@ internal class DualVideoStateMachine(
             fail(slot, message)
             return
         }
+        if (decideProbe(slot, tracks)) return
         learnSize(slot, tracks)
     }
 

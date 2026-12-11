@@ -1194,11 +1194,8 @@ class DualVideoStateMachineTest {
     fun `with reuseDecoder a file is queued behind the file on screen, in the same player`() {
         start(GaplessVideoConfig(reuseDecoder = true))
         val a = video("a")
-        playFirst(a)
-        val pa = playerOf(a)
+        val pa = playAndQueue(a, video("b"))
         val other = fakes.first { it !== pa }
-
-        engine.prepare(video("b"))
 
         assertEquals(2, pa.playlist.size)
         assertFalse("it plays on into the queued clip", pa.pauseAtEnd)
@@ -1210,11 +1207,8 @@ class DualVideoStateMachineTest {
     fun `with reuseDecoder a clip plays on into the queued one, whose start is reported when it's played`() {
         start(GaplessVideoConfig(reuseDecoder = true))
         val a = video("a")
-        playFirst(a)
-        val pa = playerOf(a)
-        pa.ready()
         val b = video("b")
-        engine.prepare(b)
+        val pa = playAndQueue(a, b)
         val shown = engine.renderState.activeSlot
         val startsBefore = starts.size
 
@@ -1237,11 +1231,8 @@ class DualVideoStateMachineTest {
     fun `with reuseDecoder a play just before the end lets the clip play on into the queued one`() {
         start(GaplessVideoConfig(reuseDecoder = true))
         val a = video("a")
-        playFirst(a)
-        val pa = playerOf(a)
-        pa.ready()
         val b = video("b")
-        engine.prepare(b)
+        val pa = playAndQueue(a, b)
         pa.position = pa.duration - 200
 
         engine.play(b)
@@ -1258,11 +1249,8 @@ class DualVideoStateMachineTest {
     fun `with reuseDecoder a play well before the end cuts to the queued clip at once`() {
         start(GaplessVideoConfig(reuseDecoder = true))
         val a = video("a")
-        playFirst(a)
-        val pa = playerOf(a)
-        pa.ready()
         val b = video("b")
-        engine.prepare(b)
+        val pa = playAndQueue(a, b)
         pa.position = 1_000
 
         engine.play(b)
@@ -1296,10 +1284,7 @@ class DualVideoStateMachineTest {
     fun `with reuseDecoder a queued clip that fails to load is reported and the clip on screen plays on`() {
         start(GaplessVideoConfig(reuseDecoder = true))
         val a = video("a")
-        playFirst(a)
-        val pa = playerOf(a)
-        pa.ready()
-        engine.prepare(video("b"))
+        val pa = playAndQueue(a, video("b"))
         val prepares = pa.prepares
 
         pa.errorAhead(1)
@@ -1309,6 +1294,61 @@ class DualVideoStateMachineTest {
         assertEquals(1, pa.playlist.size)
         assertEquals(prepares + 1, pa.prepares)
         assertFalse(engine.isNextReady)
+    }
+
+    @Test
+    fun `with reuseDecoder a clip of another format is staged on its own decoder`() {
+        start(GaplessVideoConfig(reuseDecoder = true))
+        val a = video("a")
+        val b = video("b")
+        val pa = playAndQueue(a, b, format = h264(fps = 25f))
+
+        assertEquals(1, pa.playlist.size)
+        val pb = playerOf(b)
+        assertNotSame(pa, pb)
+        assertFalse("staged with its tracks on", pb.videoOff)
+        assertTrue(pb.prepares > 0)
+    }
+
+    @Test
+    fun `with reuseDecoder a clip is opened without a decoder until its formats are known`() {
+        start(GaplessVideoConfig(reuseDecoder = true))
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        pa.videoFormat = h264()
+        pa.ready()
+        val b = video("b")
+
+        engine.prepare(b)
+
+        val pb = playerOf(b)
+        assertTrue(pb.videoOff)
+        assertEquals(0, pb.prepares)
+        assertEquals(1, pb.opensAhead)
+        assertFalse(engine.isNextReady)
+    }
+
+    @Test
+    fun `sharesDecoders asks for the same codec, profile, size, frame rate and sound`() {
+        fun tracks(vararg f: Format) = Tracks(f.map { Tracks.Group(TrackGroup(it), false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false)) })
+        val aac = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AAC).setSampleRate(48_000).setChannelCount(2).build()
+        val mp3 = aac.buildUpon().setSampleMimeType(MimeTypes.AUDIO_MPEG).build()
+        val hevc = h264().buildUpon().setSampleMimeType(MimeTypes.VIDEO_H265).setCodecs("hvc1.1.6.L120.90").build()
+        val baseline = h264().buildUpon().setCodecs("avc1.42E01E").build()
+        val otherLevel = h264().buildUpon().setCodecs("avc1.64002A").build()
+
+        assertEquals(true, sharesDecoders(h264(), aac, tracks(h264(), aac), muted = false))
+        assertEquals(true, sharesDecoders(h264(), aac, tracks(otherLevel, aac), muted = false))
+        assertEquals(false, sharesDecoders(h264(), aac, tracks(hevc, aac), muted = false))
+        assertEquals(false, sharesDecoders(h264(), aac, tracks(baseline, aac), muted = false))
+        assertEquals(false, sharesDecoders(h264(), aac, tracks(h264(1280, 720), aac), muted = false))
+        assertEquals(false, sharesDecoders(h264(), aac, tracks(h264(fps = 25f), aac), muted = false))
+        assertEquals(false, sharesDecoders(h264(), aac, tracks(h264(), mp3), muted = false))
+        assertEquals(true, sharesDecoders(h264(), aac, tracks(h264(), mp3), muted = true))
+        assertEquals(false, sharesDecoders(h264(), aac, tracks(h264()), muted = false))
+        assertNull(sharesDecoders(null, aac, tracks(h264(), aac), muted = false))
+        assertNull(sharesDecoders(h264(), aac, tracks(aac), muted = false))
     }
 
     @Test
@@ -1893,6 +1933,20 @@ class DualVideoStateMachineTest {
 
     private fun playerOf(item: PlaybackItem.Video): FakePlayer = fakes.last { it.uri == item.uri }
 
+    private fun h264(width: Int = 1920, height: Int = 1080, fps: Float = 30f) = Format.Builder()
+        .setSampleMimeType(MimeTypes.VIDEO_H264).setCodecs("avc1.640028").setWidth(width).setHeight(height).setFrameRate(fps).build()
+
+    /** Plays [a] with reuseDecoder on, prepares [b], and lets the probe read [b]'s tracks as [format]. */
+    private fun playAndQueue(a: PlaybackItem.Video, b: PlaybackItem.Video, format: Format = h264()): FakePlayer {
+        playFirst(a)
+        val pa = playerOf(a)
+        pa.videoFormat = h264()
+        pa.ready()
+        engine.prepare(b)
+        fakes.first { it !== pa }.tracks(format)
+        return pa
+    }
+
     private fun video(id: String, framing: Framing = Framing(), size: ContentSize? = null) =
         PlaybackItem.Video(uri = "https://example.com/$id.mp4", mimeType = "video/mp4", sizeHint = size, framing = framing)
             .apply { assetId = id }
@@ -1939,6 +1993,9 @@ class DualVideoStateMachineTest {
         val seeks = mutableListOf<Long>()
         var duration = 60_000L
         var frameRate = 30f
+        /** The formats the player reports for the clip it plays; null leaves the defaults. */
+        var videoFormat: Format? = null
+        var audioFormat: Format? = null
         private var playWhenReady = false
         private var volume = 1f
         private var params: TrackSelectionParameters = TrackSelectionParameters.DEFAULT
@@ -2038,7 +2095,8 @@ class DualVideoStateMachineTest {
                 seeks += firstArg<Long>()
             }
             every { mock.duration } answers { duration }
-            every { mock.videoFormat } answers { Format.Builder().setFrameRate(frameRate).build() }
+            every { mock.videoFormat } answers { videoFormat ?: Format.Builder().setFrameRate(frameRate).build() }
+            every { mock.audioFormat } answers { audioFormat }
         }
 
         fun firstFrame() = listener.onRenderedFirstFrame()
@@ -2099,6 +2157,14 @@ class DualVideoStateMachineTest {
             val format = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H264).setWidth(width).setHeight(height).build()
             val group = Tracks.Group(TrackGroup(format), false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false))
             listener.onTracksChanged(Tracks(listOf(group)))
+        }
+
+        /** The player lists its tracks: [video], and [audio] if given. */
+        fun tracks(video: Format, audio: Format? = null) {
+            val groups = listOfNotNull(video, audio).map {
+                Tracks.Group(TrackGroup(it), false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false))
+            }
+            listener.onTracksChanged(Tracks(groups))
         }
 
         fun fire(error: PlaybackException) {

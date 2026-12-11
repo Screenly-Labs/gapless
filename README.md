@@ -558,11 +558,13 @@ plays. On a slow TV that second decoder costs the clip on screen frames while it
 itself drops a frame or two on TextureViews. `GaplessVideoConfig(reuseDecoder = true)` instead queues a
 video file behind the one on screen in the same player, so it plays on the same decoder.
 
-This works when the decoder can take the next clip as it is: the same codec, profile and bit depth, and on
-many chips the same resolution and frame rate. Encode a playlist alike to get it, sound included, since a
-change of audio codec or sample rate holds the picture as well. For example, H.264 High at 1920x1080 and
-30 fps with AAC at 48 kHz for every clip. A clip the decoder can't take makes it reopen at the cut, which
-holds the last frame for 200 to 300 ms and skips the new clip's first frames: worse than the default.
+When the next clip is prepared, gapless reads its formats without opening a decoder. It's queued only if it
+matches the clip on screen: the same codec, profile, colour, size and frame rate, and, unless muted, the
+same audio codec, sample rate and channels. Any other clip is staged on its own decoder as usual, because
+playing it on the same one would make the decoder reopen at the cut, holding the last frame for 200 to
+300 ms. So the setting is safe for any playlist, and it pays off in a playlist encoded alike, for example
+H.264 High at 1920x1080 and 30 fps with AAC at 48 kHz for every clip. A keyframe every second or two also
+keeps seeks and late starts in synced playback cheap.
 
 Measured on TextureViews, two H.264 1080p30 clips in turn, frames lost per clip:
 
