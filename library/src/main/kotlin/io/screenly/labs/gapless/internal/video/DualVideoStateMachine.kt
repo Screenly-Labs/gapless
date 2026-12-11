@@ -394,7 +394,10 @@ internal class DualVideoStateMachine(
         surfaces.clearStill(target)
         val startsOver = !deferred[target] && surfaces.give(target)
         p.volume = item.volume
-        p.playWhenReady = true
+        // A parked clip has no tracks to render, so it is ready at once and its clock would run
+        // while hardCut() rebinds the views and opens its decoder: the frames due by then would be
+        // skipped. hardCut() starts it once its first frame is drawn.
+        if (!deferred[target]) p.playWhenReady = true
         starts.expect(target, item.playbackId, afterReady = startsOver)
         currentSlot = target
         watchdog.reset()
@@ -519,7 +522,12 @@ internal class DualVideoStateMachine(
         if (players[slot].playbackState == Player.STATE_READY) starts.onReady(slot)
         if (slot != pendingFlip) return
         pendingFlip = -1
-        players[slot].playWhenReady = true
+        val generation = slotGeneration[slot]
+        surfaces.afterShown(slot) {
+            if (!released && slotGeneration[slot] == generation && slot == currentSlot) {
+                players[slot].playWhenReady = true
+            }
+        }
         hardCuts.onParkedClipDrew(items[slot]?.playbackId)
         val other = 1 - slot
         renderState = renderState.copy(activeSlot = slot, blankSlot = -1)
