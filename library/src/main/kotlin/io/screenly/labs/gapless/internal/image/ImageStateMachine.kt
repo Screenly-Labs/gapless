@@ -34,7 +34,7 @@ import java.util.UUID
 internal class ImageStateMachine(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val loadImage: suspend (item: PlaybackItem.Image, width: Int, height: Int) -> Unit = { item, w, h ->
+    private val loadImage: suspend (item: PlaybackItem.Image, width: Int, height: Int) -> Any? = { item, w, h ->
         val fit = item.framing.fit
         val result = context.imageLoader.execute(
             ImageRequest.Builder(context)
@@ -49,9 +49,17 @@ internal class ImageStateMachine(
                 .build()
         )
         if (result is ErrorResult) throw result.throwable
+        // Coil caches only images it can share, which leaves out animated ones.
+        if (result.image?.shareable == false) NotCached else Unit
     }
 ) {
+    /** What [loadImage] returns for an image the cache didn't keep, so the slot has to decode it itself. */
+    internal object NotCached
+
     private companion object {
+        /** How many models are remembered as ones the cache doesn't keep. */
+        const val NOT_CACHED_LIMIT = 64
+
         const val UHD_LONG_SIDE = 3840
         const val UHD_SHORT_SIDE = 2160
 
@@ -90,9 +98,19 @@ internal class ImageStateMachine(
     private var pendingItem: PlaybackItem.Image? = null
     @Volatile private var prepareFailed = false // set from the IO load job
 
+    /**
+     * Models whose preload the cache didn't keep (animated images). Preloading one again would
+     * read and decode the file only to throw the result away, so its slot does the one decode.
+     */
+    private val notCached = LinkedHashSet<Any>()
+
+    /** The staged image is one the slot decodes itself, so it is ready when the slot says so. */
+    private var slotDecodes = false
+
     /** True once the staged image has decoded. A failed load never becomes ready. */
     val isPrepareComplete: Boolean
-        get() = prepareJob?.isActive != true && !prepareFailed
+        get() = prepareJob?.isActive != true && !prepareFailed &&
+            (!slotDecodes || decoded[inactiveSlot] == pendingItem?.playbackId)
 
     private val inactiveSlot: Int
         get() = if (renderState.activeSlot == 0) 1 else 0
@@ -101,11 +119,14 @@ internal class ImageStateMachine(
         prepareJob?.cancel()
         pendingItem = item
         prepareFailed = false
+        prepareJob = null
+        slotDecodes = item.model in notCached
 
         renderState = renderState.setSlot(
             slot = inactiveSlot,
-            value = ImageSlotState(item.model, item.playbackId, loaded = false, framing = item.framing, animationLoops = item.animationLoops, requestHeaders = item.requestHeaders)
+            value = ImageSlotState(item.model, item.playbackId, loaded = slotDecodes, framing = item.framing, animationLoops = item.animationLoops, requestHeaders = item.requestHeaders)
         )
+        if (slotDecodes) return
 
         val owner = scope.coroutineContext[ContinuationInterceptor] ?: Dispatchers.Main
         prepareJob = scope.launch(loadDispatcher) {
@@ -118,8 +139,11 @@ internal class ImageStateMachine(
                 // The image only fills its placement, so that is the size to decode for.
                 val placed = if (width > 0 && height > 0) placedBox(width, height, item.framing.placement) else null
                 val (targetW, targetH) = targetSize(placed?.get(2) ?: width, placed?.get(3) ?: height)
-                loadImage(item, targetW, targetH)
-                withContext(owner) { markLoaded(item) }
+                val kept = loadImage(item, targetW, targetH) !== NotCached
+                withContext(owner) {
+                    if (!kept) rememberNotCached(item)
+                    markLoaded(item)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -129,6 +153,12 @@ internal class ImageStateMachine(
                 fail(item, e)
             }
         }
+    }
+
+    private fun rememberNotCached(item: PlaybackItem.Image) {
+        if (notCached.add(item.model) && notCached.size > NOT_CACHED_LIMIT) notCached.remove(notCached.first())
+        // Still the staged image: it isn't ready until its slot has decoded it.
+        if (pendingItem?.playbackId == item.playbackId) slotDecodes = true
     }
 
     private fun markLoaded(item: PlaybackItem.Image) {
@@ -222,6 +252,7 @@ internal class ImageStateMachine(
         prepareJob?.cancel()
         prepareJob = null
         prepareFailed = false
+        slotDecodes = false
 
         val target = inactiveSlot
 
@@ -249,6 +280,7 @@ internal class ImageStateMachine(
         prepareJob?.cancel()
         prepareJob = null
         prepareFailed = false
+        slotDecodes = false
         pendingItem = null
         renderState = ImagePlayerState()
     }

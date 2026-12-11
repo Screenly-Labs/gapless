@@ -334,6 +334,37 @@ class ImageStateMachineTest {
     }
 
     @Test
+    fun `an image the cache didn't keep is ready only once its slot has decoded it, and isn't preloaded again`() = runTest {
+        var loads = 0
+        machine = ImageStateMachine(
+            context = mockk(relaxed = true),
+            scope = this,
+            loadImage = { _, _, _ -> loads++; ImageStateMachine.NotCached },
+        )
+        machine.updateContainerSize(1920, 1080)
+        machine.prepare(imageItem("anim.gif"))
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!machine.renderState.slotB!!.loaded && System.currentTimeMillis() < deadline) {
+            testScheduler.advanceUntilIdle()
+            Thread.sleep(5)
+        }
+        assertTrue(machine.renderState.slotB!!.loaded)
+        assertFalse(machine.isPrepareComplete, "the preload's result is gone, so the slot's own decode is what makes it ready")
+        machine.onDisplayed(machine.renderState.slotB!!)
+        assertTrue(machine.isPrepareComplete)
+
+        machine.play(imageItem("other.jpg"))
+        val again = imageItem("anim.gif")
+        machine.prepare(again)
+        testScheduler.advanceUntilIdle()
+        assertTrue(machine.renderState.slotA!!.loaded, "the slot loads it at once")
+        assertEquals(1, loads, "no second preload of a model the cache won't keep")
+        assertFalse(machine.isPrepareComplete)
+        machine.onDisplayed(machine.renderState.slotA!!)
+        assertTrue(machine.isPrepareComplete)
+    }
+
+    @Test
     fun `a cut before the preload finishes lets the slot load the image itself`() {
         val item = imageItem("photo.jpg")
         machine.prepare(item)

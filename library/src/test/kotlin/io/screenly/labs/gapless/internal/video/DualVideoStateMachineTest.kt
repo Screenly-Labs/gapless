@@ -526,9 +526,11 @@ class DualVideoStateMachineTest {
         val pb = playerOf(b)
         pb.firstFrame()
         val stopsB = pb.stops
+        val opensB = pb.opensAhead
 
         pa.error(PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED)
         assertEquals("the staged clip is parked", stopsB + 1, pb.stops)
+        assertEquals("its source is opened again, with no decoder, ahead of its cut", opensB + 1, pb.opensAhead)
         val preparesA = pa.prepares
         idle(1_010)
         assertEquals("the playing clip gets its decoder back", preparesA + 1, pa.prepares)

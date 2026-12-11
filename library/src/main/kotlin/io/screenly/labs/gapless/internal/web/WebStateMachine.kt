@@ -188,7 +188,12 @@ internal class WebStateMachine(
             loadedUrls[slot] = item.url
             setSlotItem(slot, item)
         }
-        post { if (item.requestHeaders.isEmpty()) loadUrl(item.url) else loadUrl(item.url, item.requestHeaders) }
+        post {
+            // A clear() in the same turn has already blanked the slot. Loading now would leave a
+            // page running in a slot the state machine counts as empty.
+            if (slot >= 0 && (views[slot] !== this || slotItems[slot] !== item)) return@post
+            if (item.requestHeaders.isEmpty()) loadUrl(item.url) else loadUrl(item.url, item.requestHeaders)
+        }
     }
 
     /**
@@ -490,7 +495,9 @@ internal class WebStateMachine(
         isRefreshing = false
         pendingItem = null
         shownItem = null
-        views.forEach { it?.loadBlank() }
+        // Only a slot that holds a page. This runs on every cut to a video or an image, and
+        // loading the blank page again is a full navigation each time.
+        for (s in views.indices) if (loadedUrls[s] != null) views[s]?.loadBlank()
         shownView = null
         for (s in views.indices) setMuted(s, true)
         renderState = renderState.copy(activeSlot = 0)

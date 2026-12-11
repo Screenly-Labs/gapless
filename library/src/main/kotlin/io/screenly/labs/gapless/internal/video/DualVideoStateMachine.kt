@@ -283,6 +283,9 @@ internal class DualVideoStateMachine(
         deferred[slot] = true
         leases.release(slot)
         setReady(slot, true)
+        // stop() closed the source too. Opened again now, with no decoder, the cut doesn't have
+        // to open it while the outgoing clip's last frame is held.
+        openAhead(slot)
     }
 
     /** Another layer's clip on screen needed the decoder [slot]'s staged clip was holding. */

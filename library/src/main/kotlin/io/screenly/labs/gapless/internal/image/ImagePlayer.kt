@@ -141,7 +141,9 @@ private fun ImageSlot(
         // Coil compares requests by what they load, so a request for the image the slot showed
         // last time counts as unchanged: it wouldn't load again and onSuccess wouldn't report the
         // new play. A new AsyncImage per play loads it again, from the memory cache.
-        key(loadedSlot?.playbackId) {
+        // Nothing is composed for a slot with nothing to load: an AsyncImage with no model still
+        // runs a request, which fails.
+        if (request != null) key(loadedSlot?.playbackId) {
             AsyncImage(
                 model = request,
                 contentDescription = null,
