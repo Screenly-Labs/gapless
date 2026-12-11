@@ -25,6 +25,7 @@ import io.screenly.labs.gapless.internal.PlaybackItem
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReferenceArray
+import kotlin.math.abs
 
 /**
  * A/B video engine backed by two [ExoPlayer]s, one per slot. The next clip is staged and rendered
@@ -230,10 +231,14 @@ internal class DualVideoStateMachine(
         leases.release(slot)
         setReady(slot, false)
         // During a hard cut the inactive slot is still the one on screen; leave its layout alone.
-        if (!isFrozen(slot)) {
+        val frozen = isFrozen(slot)
+        if (!frozen) {
             setSize(slot, item.sizeHint)
             setFraming(slot, item.framing)
         }
+        surfaces.ensureOwnView(slot, keepShown = frozen)
+        if (renderState.blankSlot == slot && !frozen) renderState = renderState.copy(blankSlot = -1)
+        syncViews()
 
         requestHeaders.set(slot, item.requestHeaders)
         val p = players[slot]
@@ -327,7 +332,7 @@ internal class DualVideoStateMachine(
 
         leases.acquire(target, playing = true) // the staged clip's decoder can't be taken any more
         pendingFlip = -1
-        renderState = renderState.copy(activeSlot = target)
+        renderState = renderState.copy(activeSlot = target, blankSlot = -1)
         releaseSlot(old)
     }
 
@@ -344,17 +349,32 @@ internal class DualVideoStateMachine(
         setReady(to, false)
         clearSlot(from, keepFrame = true)
         surfaces.give(to, opening = true)
+        syncViews()
         if (size(to) == null) {
             setSize(to, item.sizeHint)
             setFraming(to, item.framing)
         }
         pendingFlip = to
         if (surfaces.shared && !replacesClip) renderState = renderState.copy(activeSlot = to)
+        // On a TextureView the incoming clip draws over the frozen frame in the same view, laid
+        // out for the outgoing clip until it does. A clip of another shape would be stretched for
+        // a frame or two, so the view takes the new clip's shape now and shows the background
+        // until the clip draws. Without a declared size the shape isn't known, and the frame stays.
+        if (!surfaces.shared && replacesClip && changesShape(size(from), item.sizeHint)) {
+            setSize(to, item.sizeHint)
+            setFraming(to, item.framing)
+            renderState = renderState.copy(activeSlot = to, blankSlot = to)
+        }
         cutRetryUsed = false
         leases.acquire(to, playing = true)
         // The decoder shows the clip's first frame while the clip is still buffering, up to half
         // a second before it runs. The start is the first frame released once it is ready.
         starts.expect(to, item.playbackId, afterReady = true)
+        // The parked clip has its source open with every track off, and a player with nothing to
+        // render is ready at once: playing, its clock would run while the decoder opens, and the
+        // frames due by then would be skipped, half a second of them on a TV. It waits paused on
+        // its first frame and runs from there; see onFirstFrame.
+        players[to].playWhenReady = false
         setTracksOff(to, false)
         players[to].prepare()
     }
@@ -366,9 +386,12 @@ internal class DualVideoStateMachine(
         if (players[slot].playbackState == Player.STATE_READY) starts.onReady(slot)
         if (slot != pendingFlip) return
         pendingFlip = -1
+        players[slot].playWhenReady = true
         hardCuts.onParkedClipDrew(items[slot]?.playbackId)
         val other = 1 - slot
-        renderState = renderState.copy(activeSlot = slot)
+        renderState = renderState.copy(activeSlot = slot, blankSlot = -1)
+        surfaces.settle(slot)
+        syncViews()
         // The slot just hidden was frozen on the old clip's frame; it may since have been given
         // the next item, whose own declared ratio applies.
         setSize(other, items[other]?.sizeHint)
@@ -485,7 +508,9 @@ internal class DualVideoStateMachine(
         clearSlot(1, keepFrame = false)
         currentSlot = 0
         forgetCut()
-        renderState = renderState.copy(activeSlot = 0)
+        surfaces.settle(0)
+        renderState = renderState.copy(activeSlot = 0, blankSlot = -1)
+        syncViews()
     }
 
     /** Nothing is being cut to, started or watched any more. */
@@ -629,6 +654,8 @@ internal class DualVideoStateMachine(
             val staged = items[visible]
             if (staged != null) clearSlot(visible, keepFrame = true)
             currentSlot = visible
+            surfaces.settle(visible)
+            syncViews()
             watchdog.reset()
             if (staged != null) load(inactiveSlot, staged)
         }
@@ -671,6 +698,21 @@ internal class DualVideoStateMachine(
         pendingFlip != -1 && slot != pendingFlip && slot == renderState.activeSlot
 
     private fun ready(slot: Int) = if (slot == 0) readyA else readyB
+
+    /** Tells the layer which view shows each slot. */
+    private fun syncViews() {
+        val a = surfaces.shownOn(0)
+        val b = surfaces.shownOn(1)
+        if (renderState.viewOfA != a || renderState.viewOfB != b) {
+            renderState = renderState.copy(viewOfA = a, viewOfB = b)
+        }
+    }
+
+    /** Whether a clip of size [to] has a noticeably different shape from one of size [from]. */
+    private fun changesShape(from: ContentSize?, to: ContentSize?): Boolean {
+        if (from == null || to == null) return false
+        return abs(from.aspectRatio / to.aspectRatio - 1f) > SHAPE_TOLERANCE
+    }
 
     private fun setReady(slot: Int, value: Boolean) {
         if (slot == 0) readyA = value else readyB = value
@@ -738,5 +780,6 @@ internal class DualVideoStateMachine(
     private companion object {
         const val SURFACE_HOLD_MS = 500L
         const val CUT_RETRY_DELAY_MS = 150L
+        const val SHAPE_TOLERANCE = 0.02f
     }
 }

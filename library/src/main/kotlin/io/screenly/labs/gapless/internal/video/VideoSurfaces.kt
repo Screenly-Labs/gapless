@@ -49,16 +49,84 @@ internal interface VideoSurfaces {
 
     /** Forgets a still expected on [slot]. */
     fun clearStill(slot: Int)
+
+    /** Which of [views] shows [slot]'s picture, its clip's or the frozen last frame of one. */
+    fun shownOn(slot: Int): Int = slot
+
+    /**
+     * [slot] is being given a clip: it needs a view of its own to draw on. With [keepShown] its
+     * picture stays where it is, because a hard cut away from it is still showing its last frame.
+     */
+    fun ensureOwnView(slot: Int, keepShown: Boolean) = Unit
+
+    /** [active] is the slot on screen and keeps its view; the other slot gets the other one. */
+    fun settle(active: Int) = Unit
 }
 
-/** One TextureView per slot. Each player keeps its own view for good. */
+/**
+ * Two TextureViews. With two decoders running, each slot draws on a view of its own, and the staged
+ * clip draws its first frame on the hidden one ahead of its cut.
+ *
+ * A hard cut opens the incoming decoder on the view the outgoing clip is frozen on, which keeps
+ * that frame up until the new one replaces it. A TextureView keeps the last frame it was given,
+ * and on some chips (Amlogic S4) that frame holds on to most of the memory its decoder had: a hard
+ * cut to the other view then leaves two 4K decoders' worth allocated, and the next 4K decoder
+ * fails to open and hangs. The slot that has gone gets the other view once the new clip draws.
+ */
 internal class TextureSurfaces(context: Context) : VideoSurfaces {
     override val views: Array<View> =
         arrayOf(TextureView(context).apply { isOpaque = true }, TextureView(context).apply { isOpaque = true })
     override val shared = false
 
-    override fun onPlayerBuilt(slot: Int, player: ExoPlayer) = player.setVideoTextureView(views[slot] as TextureView)
-    override fun give(slot: Int, opening: Boolean) = false
+    private val players = arrayOfNulls<ExoPlayer>(2)
+
+    /** The view each slot's player draws on; -1 for none. */
+    private val drawsOn = intArrayOf(0, 1)
+
+    /** The view each slot's picture is on. */
+    private val shown = intArrayOf(0, 1)
+
+    override fun onPlayerBuilt(slot: Int, player: ExoPlayer) {
+        players[slot] = player
+        if (drawsOn[slot] >= 0) bind(slot, drawsOn[slot])
+    }
+
+    override fun give(slot: Int, opening: Boolean): Boolean {
+        if (!opening) return false
+        // A hard cut: the incoming clip draws where the outgoing one is frozen.
+        val from = 1 - slot
+        val view = shown[from]
+        players[from]?.clearVideoSurface()
+        drawsOn[from] = -1
+        if (drawsOn[slot] != view) bind(slot, view)
+        shown[slot] = view
+        return false
+    }
+
+    override fun shownOn(slot: Int) = shown[slot]
+
+    override fun ensureOwnView(slot: Int, keepShown: Boolean) {
+        if (drawsOn[slot] >= 0) return
+        val other = drawsOn[1 - slot]
+        val view = if (other >= 0) 1 - other else shown[slot]
+        bind(slot, view)
+        if (!keepShown) shown[slot] = view
+    }
+
+    override fun settle(active: Int) {
+        val other = 1 - active
+        val free = 1 - shown[active]
+        // The other slot moves off first, so that the active one's view is free for it.
+        if (drawsOn[other] != free) bind(other, free)
+        shown[other] = free
+        if (drawsOn[active] != shown[active]) bind(active, shown[active])
+    }
+
+    private fun bind(slot: Int, view: Int) {
+        players[slot]?.setVideoTextureView(views[view] as TextureView)
+        drawsOn[slot] = view
+    }
+
     override fun onDecoderInitialized(slot: Int, decoderName: String) = Unit
     override fun onDecoderReleased(slot: Int) = Unit
     override fun onReady(slot: Int) = false

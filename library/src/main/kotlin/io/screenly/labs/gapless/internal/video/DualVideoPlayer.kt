@@ -34,6 +34,14 @@ internal data class DualVideoPlayerState(
     val framingB: Framing = Framing(),
     /** Both slots share one SurfaceView, [viewA]. */
     val surfaceView: Boolean = false,
+    /** Which view, 0 for [viewA] or 1 for [viewB], shows slot A's picture, and slot B's. */
+    val viewOfA: Int = 0,
+    val viewOfB: Int = 1,
+    /**
+     * A slot laid out for its clip but showing only the background until the clip draws: a hard
+     * cut to a clip of another shape, where the frozen frame would be stretched. -1 for none.
+     */
+    val blankSlot: Int = -1,
 )
 
 /**
@@ -70,21 +78,39 @@ internal fun DualVideoPlayer(
             )
             return@Box
         }
-        VideoSlot(
-            view = state.viewA,
-            size = state.sizeA,
-            framing = state.framingA,
-            isActive = visible && state.activeSlot == 0,
-            surfaceView = state.surfaceView,
-        )
-        VideoSlot(
-            view = state.viewB,
-            size = state.sizeB,
-            framing = state.framingB,
-            isActive = visible && state.activeSlot == 1,
-            surfaceView = state.surfaceView,
-        )
+        // During a hard cut both slots are on one view: the outgoing clip's frozen frame, until the
+        // incoming clip draws over it. The view then shows whichever slot is active.
+        val active = state.activeSlot
+        for (view in 0..1) {
+            val slot = when (view) {
+                state.viewOf(active) -> active
+                state.viewOf(1 - active) -> 1 - active
+                else -> -1
+            }
+            VideoSlot(
+                view = if (view == 0) state.viewA else state.viewB,
+                size = state.sizeOf(slot),
+                framing = state.framingOf(slot),
+                isActive = visible && slot == active,
+                surfaceView = false,
+                showPicture = slot != state.blankSlot,
+            )
+        }
     }
+}
+
+private fun DualVideoPlayerState.viewOf(slot: Int) = if (slot == 0) viewOfA else viewOfB
+
+private fun DualVideoPlayerState.sizeOf(slot: Int) = when (slot) {
+    0 -> sizeA
+    1 -> sizeB
+    else -> null
+}
+
+private fun DualVideoPlayerState.framingOf(slot: Int) = when (slot) {
+    0 -> framingA
+    1 -> framingB
+    else -> Framing()
 }
 
 @Composable
@@ -94,6 +120,7 @@ internal fun VideoSlot(
     framing: Framing,
     isActive: Boolean,
     surfaceView: Boolean,
+    showPicture: Boolean = true,
 ) {
     // A surface taken off the screen is gone at once, while the window frame that draws what
     // replaces it is still on its way, which would show as a few frames of black. So it stays where
@@ -119,7 +146,12 @@ internal fun VideoSlot(
         // Clipped to the video's own box, not only to the placement. Some decoders hand over a
         // buffer larger than the picture, and a TextureView can draw the unused part, which shows
         // as a green band, past its own edge: seen beside portrait video on a Fire TV Stick 4K.
-        Box(modifier = Modifier.fitted(size, framing.fit).clipToBounds()) {
+        Box(
+            modifier = Modifier
+                .fitted(size, framing.fit)
+                .clipToBounds()
+                .graphicsLayer { alpha = if (showPicture) 1f else 0f },
+        ) {
             AndroidView(
                 factory = {
                     // A view moves between holders when the engine is recomposed elsewhere.
