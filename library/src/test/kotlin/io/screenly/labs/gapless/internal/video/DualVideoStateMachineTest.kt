@@ -33,6 +33,7 @@ import io.screenly.labs.gapless.internal.VideoTimeline
 import io.screenly.labs.gapless.internal.PlaybackItem
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -720,6 +721,8 @@ class DualVideoStateMachineTest {
 
         engine.play(b)
         assertFalse("its clock waits while the decoder opens", pb.mock.playWhenReady)
+        // A parked clip is ready at once, so even a moment of playing would start its clock.
+        verify(exactly = 0) { pb.mock.playWhenReady = true }
 
         pb.firstFrame()
         assertTrue("it runs from the frame it shows", pb.mock.playWhenReady)

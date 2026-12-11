@@ -2,6 +2,7 @@ package io.screenly.labs.gapless.internal.video
 
 import android.content.Context
 import android.os.Handler
+import android.view.Choreographer
 import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
@@ -60,6 +61,13 @@ internal interface VideoSurfaces {
     fun ensureOwnView(slot: Int, keepShown: Boolean) = Unit
 
     /**
+     * Runs [then] once the first frame [slot] released since its hard cut began ([give] with
+     * opening) is on its view, or straight away where frames go to the screen without waiting
+     * for the app to draw them.
+     */
+    fun afterShown(slot: Int, then: () -> Unit) = then()
+
+    /**
      * [active] is the slot on screen and keeps its view, the one it draws on if it draws on one;
      * the other slot gets the other view.
      */
@@ -94,11 +102,15 @@ internal class TextureSurfaces(context: Context) : VideoSurfaces {
         if (drawsOn[slot] >= 0) bind(slot, drawsOn[slot])
     }
 
+    /** The timestamp of the frame each slot's view had when its hard cut began; null for none. */
+    private val frameBefore = arrayOfNulls<Long>(2)
+
     override fun give(slot: Int, opening: Boolean): Boolean {
         if (!opening) return false
         // A hard cut: the incoming clip draws where the outgoing one is frozen.
         val from = 1 - slot
         val view = shown[from]
+        frameBefore[slot] = (views[view] as TextureView).surfaceTexture?.timestamp
         players[from]?.clearVideoSurface()
         drawsOn[from] = -1
         if (drawsOn[slot] != view) bind(slot, view)
@@ -107,6 +119,27 @@ internal class TextureSurfaces(context: Context) : VideoSurfaces {
     }
 
     override fun shownOn(slot: Int) = shown[slot]
+
+    // A TextureView shows a frame only once it draws, on the next refresh after the frame
+    // arrives. A clip started before then has its next frames released close behind the first,
+    // and the view takes the latest: on a Xiaomi TV stick the first two frames were never shown.
+    override fun afterShown(slot: Int, then: () -> Unit) {
+        val before = frameBefore[slot]
+        frameBefore[slot] = null
+        val texture = (views[shown[slot]] as TextureView).surfaceTexture
+        if (before == null || texture == null) return then()
+        var refreshes = 0
+        Choreographer.getInstance().postFrameCallback(object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                // A frame of its own has been drawn, or long enough has passed not to wait more.
+                if (texture.timestamp != before || ++refreshes >= MAX_REFRESHES_TO_SHOW) {
+                    then()
+                } else {
+                    Choreographer.getInstance().postFrameCallback(this)
+                }
+            }
+        })
+    }
 
     override fun ensureOwnView(slot: Int, keepShown: Boolean) {
         if (drawsOn[slot] >= 0) return
@@ -273,3 +306,6 @@ internal class SharedSurface(
         const val DECODER_WAIT_MS = 1_000L
     }
 }
+
+/** How many screen refreshes a TextureView hard cut waits for its first frame to show: about 100 ms. */
+private const val MAX_REFRESHES_TO_SHOW = 6
