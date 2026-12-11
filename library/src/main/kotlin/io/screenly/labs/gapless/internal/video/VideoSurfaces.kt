@@ -68,6 +68,15 @@ internal interface VideoSurfaces {
     fun afterShown(slot: Int, then: () -> Unit) = then()
 
     /**
+     * Runs [then] once [slot]'s view has shown [count] new frames, or straight away where frames
+     * go to the screen without waiting for the app to draw them.
+     */
+    fun afterFramesShown(slot: Int, count: Int, then: () -> Unit) = then()
+
+    /** Whether frames reach the screen only when the app draws. */
+    val drawnByApp: Boolean get() = false
+
+    /**
      * [active] is the slot on screen and keeps its view, the one it draws on if it draws on one;
      * the other slot gets the other view.
      */
@@ -133,6 +142,30 @@ internal class TextureSurfaces(context: Context) : VideoSurfaces {
             override fun doFrame(frameTimeNanos: Long) {
                 // A frame of its own has been drawn, or long enough has passed not to wait more.
                 if (texture.timestamp != before || ++refreshes >= MAX_REFRESHES_TO_SHOW) {
+                    then()
+                } else {
+                    Choreographer.getInstance().postFrameCallback(this)
+                }
+            }
+        })
+    }
+
+    override val drawnByApp: Boolean get() = true
+
+    override fun afterFramesShown(slot: Int, count: Int, then: () -> Unit) {
+        val texture = (views[shown[slot]] as TextureView).surfaceTexture ?: return then()
+        var last = texture.timestamp
+        var seen = 0
+        var refreshes = 0
+        Choreographer.getInstance().postFrameCallback(object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                val now = texture.timestamp
+                if (now != last) {
+                    last = now
+                    seen++
+                }
+                // Enough frames shown, or long enough waited for a clip that has stopped moving.
+                if (seen >= count || ++refreshes >= MAX_REFRESHES_FOR_FRAMES) {
                     then()
                 } else {
                     Choreographer.getInstance().postFrameCallback(this)
@@ -309,3 +342,6 @@ internal class SharedSurface(
 
 /** How many screen refreshes a TextureView hard cut waits for its first frame to show: about 100 ms. */
 private const val MAX_REFRESHES_TO_SHOW = 6
+
+/** How many screen refreshes a start report waits for the clip's frames to show: about 250 ms. */
+private const val MAX_REFRESHES_FOR_FRAMES = 15

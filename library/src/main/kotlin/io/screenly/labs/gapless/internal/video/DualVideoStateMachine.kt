@@ -145,7 +145,11 @@ internal class DualVideoStateMachine(
     private val surfaces: VideoSurfaces =
         if (surfaceView) SharedSurface(context, slots, handler) else TextureSurfaces(context)
 
-    private val starts = StartWatch(slots, handler) { playbackId, startedAt ->
+    private val starts = StartWatch(
+        slots,
+        handler,
+        afterFramesShown = { slot, then -> surfaces.afterFramesShown(slot, FRAMES_BEFORE_START_REPORT, then) },
+    ) { playbackId, startedAt ->
         onStartedCallback?.invoke(playbackId, startedAt)
     }
 
@@ -453,7 +457,7 @@ internal class DualVideoStateMachine(
         leases.acquire(to, playing = true)
         // The decoder shows the clip's first frame while the clip is still buffering, up to half
         // a second before it runs. The start is the first frame released once it is ready.
-        starts.expect(to, item.playbackId, afterReady = true)
+        starts.expect(to, item.playbackId, afterReady = true, afterShown = surfaces.drawnByApp)
         // The parked clip has its source open with every track off, and a player with nothing to
         // render is ready at once: playing, its clock would run while the decoder opens, and the
         // frames due by then would be skipped, half a second of them on a TV. It waits paused on
@@ -957,6 +961,9 @@ internal class DualVideoStateMachine(
             }
 
     private companion object {
+        /** Frames a TextureView shows after a hard cut before the clip's start is reported. */
+        const val FRAMES_BEFORE_START_REPORT = 3
+
         const val SURFACE_HOLD_MS = 500L
         const val CUT_RETRY_DELAY_MS = 150L
         const val SHAPE_TOLERANCE = 0.02f
