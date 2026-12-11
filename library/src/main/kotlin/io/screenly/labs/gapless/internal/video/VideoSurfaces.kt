@@ -59,7 +59,10 @@ internal interface VideoSurfaces {
      */
     fun ensureOwnView(slot: Int, keepShown: Boolean) = Unit
 
-    /** [active] is the slot on screen and keeps its view; the other slot gets the other one. */
+    /**
+     * [active] is the slot on screen and keeps its view, the one it draws on if it draws on one;
+     * the other slot gets the other view.
+     */
     fun settle(active: Int) = Unit
 }
 
@@ -114,6 +117,10 @@ internal class TextureSurfaces(context: Context) : VideoSurfaces {
     }
 
     override fun settle(active: Int) {
+        // A clip already drawing stays where it is: moving it would make it start over on the
+        // other view. It can be on a view other than the one it was to be shown on when it was
+        // staged during a hard cut, while the clip frozen on screen held that view.
+        if (drawsOn[active] >= 0) shown[active] = drawsOn[active]
         val other = 1 - active
         val free = 1 - shown[active]
         // The other slot moves off first, so that the active one's view is free for it.
@@ -184,7 +191,9 @@ internal class SharedSurface(
     }
 
     override fun give(slot: Int, opening: Boolean): Boolean {
-        if (owner == slot) return false
+        // Already on the surface. A slot that owns it without holding it is one whose hard cut
+        // failed and was handed back: it still has to be attached, or its decoder never opens.
+        if (owner == slot && (holder == slot || !opening)) return false
         if (holder >= 0) slots.player(holder).clearVideoSurfaceView(view)
         holder = -1
         owner = slot

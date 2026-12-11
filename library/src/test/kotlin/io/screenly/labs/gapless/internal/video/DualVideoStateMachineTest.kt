@@ -668,6 +668,49 @@ class DualVideoStateMachineTest {
     }
 
     @Test
+    fun `a hard cut whose decoder never opens is retried, then fails back to the frozen frame`() {
+        start(GaplessVideoConfig(hardCuts = true, stallTimeoutMs = 5_000))
+        val a = video("a")
+        playFirst(a)
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+        engine.play(b)
+        val stops = pb.stops
+        val prepares = pb.prepares
+
+        idle(4_000)
+        assertEquals("still waiting", stops, pb.stops)
+        idle(2_100)
+        assertEquals("stopped for a retry", stops + 1, pb.stops)
+        idle(1_100)
+        assertEquals(prepares + 1, pb.prepares)
+        assertTrue(errors.isEmpty())
+
+        // Every retry hangs the same way; the clip fails in the end and nothing is left waiting.
+        idle(60_000)
+        assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun `a clip played while a hard cut waits to draw is shown on the view it draws on`() {
+        start(largeGuard = LargeVideoGuard(1))
+        playFirst(video("a", size = uhd))
+        val b = video("b", size = uhd)
+        engine.prepare(b)
+        engine.play(b) // a hard cut, still waiting for b to draw
+
+        val c = video("c", size = fullHd)
+        engine.prepare(c)
+        val pc = playerOf(c)
+        assertNotNull(pc.textureView)
+        pc.firstFrame()
+        engine.play(c)
+
+        assertSame("the layer shows the view c draws on", pc.textureView, shownView())
+    }
+
+    @Test
     fun `a hard cut holds the incoming clip paused until its first frame, then runs it`() {
         start(GaplessVideoConfig(hardCuts = true))
         playFirst(video("a"))

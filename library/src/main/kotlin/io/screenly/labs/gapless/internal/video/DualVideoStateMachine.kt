@@ -410,6 +410,8 @@ internal class DualVideoStateMachine(
         leases.acquire(target, playing = true) // the staged clip's decoder can't be taken any more
         pendingFlip = -1
         renderState = renderState.copy(activeSlot = target, blankSlot = -1)
+        surfaces.settle(target)
+        syncViews()
         releaseSlot(old)
     }
 
@@ -465,17 +467,30 @@ internal class DualVideoStateMachine(
      * A staged clip is then parked, as when its decoder fails to open next to a playing one; a
      * clip being cut to, or the first clip, is retried. The time a stream takes to buffer before
      * its decoder opens doesn't count.
+     *
+     * A clip meant to be on screen whose decoder doesn't even open within
+     * [GaplessVideoConfig.stallTimeoutMs] is retried too. A codec that hangs while it opens reports
+     * nothing, and the clip of a hard cut is held paused until it draws, which the stall watchdog
+     * doesn't watch, so nothing else would ever end the wait.
      */
     private fun watchFirstFrame(slot: Int) {
         val generation = slotGeneration[slot]
+        val askedAt = SystemClock.elapsedRealtime()
         val check = object : Runnable {
             override fun run() {
                 if (released || slotGeneration[slot] != generation || items[slot] == null) return
-                if (deferred[slot] || lastFrameAt[slot].get() != 0L || surfaces.isStagedWithoutSurface(slot)) return
+                val onScreen = slot == currentSlot
+                if (deferred[slot] || lastFrameAt[slot].get() != 0L) return
+                if (!onScreen && surfaces.isStagedWithoutSurface(slot)) return
                 val state = players[slot].playbackState
                 if (state == Player.STATE_IDLE || state == Player.STATE_ENDED) return
                 val openedAt = decoderOpenedAt[slot]
-                val waited = if (openedAt == 0L) 0L else SystemClock.elapsedRealtime() - openedAt
+                val now = SystemClock.elapsedRealtime()
+                if (openedAt == 0L && onScreen && config.stallTimeoutMs > 0 && now - askedAt >= config.stallTimeoutMs) {
+                    onStall(slot, "No video decoder opened in ${config.stallTimeoutMs / 1000}s")
+                    return
+                }
+                val waited = if (openedAt == 0L) 0L else now - openedAt
                 if (waited < FIRST_FRAME_TIMEOUT_MS) {
                     handler.postDelayed(this, if (openedAt == 0L) FIRST_FRAME_POLL_MS else FIRST_FRAME_TIMEOUT_MS - waited)
                     return
