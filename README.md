@@ -197,8 +197,10 @@ can't move through a page's links or follow one. Touch still works on the page o
 keys, set `view.isFocusable = true` in `configureWebView`; focus then goes to whichever WebView asks for it
 first, which can be the hidden one that is preloading the next page.
 
-The player is rebuilt whenever a config changes, and a function is only equal to itself, so create the config
-once rather than on every recomposition:
+The players are rebuilt whenever the web config changes, and a function is only equal to itself, so create
+the config once rather than on every recomposition. A rebuild blanks each layer for a moment and reloads its
+page; a video on screen goes on from where it was. Of the video config, `stallTimeoutMs`, `hardCuts`,
+`reuseDecoder` and `playBeyondDecoderCapabilities` apply to the running players without a rebuild.
 
 ```kotlin
 val webConfig = remember {

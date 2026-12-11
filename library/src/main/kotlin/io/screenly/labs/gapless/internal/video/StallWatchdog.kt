@@ -16,7 +16,8 @@ internal class StallWatchdog(
     private val slots: VideoSlots,
     private val handler: Handler,
     /** How long without progress counts as a stall; zero or less never does. */
-    private val timeoutMs: Long,
+    /** Changed with the config; see [DualVideoStateMachine.updateConfig]. */
+    var timeoutMs: Long,
     /** When [slot]'s player last released a frame, on the elapsed-realtime clock; zero for none. */
     private val lastFrameAt: (slot: Int) -> Long = { 0L },
     /** [slot]'s clip advanced. */

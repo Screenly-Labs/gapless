@@ -111,3 +111,15 @@ public data class GaplessVideoConfig(
         }
     }
 }
+
+/**
+ * This config with the settings that apply to running players reset to their defaults. Two
+ * configs that differ only in those need no new players: [stallTimeoutMs], [hardCuts],
+ * [reuseDecoder] and [playBeyondDecoderCapabilities] take effect at the next clip or cut.
+ */
+internal fun GaplessVideoConfig.withoutLiveSettings(): GaplessVideoConfig = copy(
+    stallTimeoutMs = 0,
+    hardCuts = false,
+    reuseDecoder = false,
+    playBeyondDecoderCapabilities = false,
+)

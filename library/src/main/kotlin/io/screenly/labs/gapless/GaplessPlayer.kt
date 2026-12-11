@@ -26,11 +26,15 @@ import java.util.UUID
 /**
  * Renders whatever [controller] is playing.
  *
- * The players behind it (ExoPlayer, WebView, image slots) live as long as this composable. When
- * they are rebuilt, because [videoConfig], [webConfig] or a layer's [layerKinds] changed, each
- * layer starts again what it was playing, or the asset a [GaplessController.play] was waiting for,
- * as if [GaplessController.start] had been called with it: a [GaplessEvent.Started] follows, with a
- * new playback id, and a video starts from its beginning. A layer's staged asset is staged again.
+ * The players behind it (ExoPlayer, WebView, image slots) live as long as this composable. A
+ * change to [GaplessVideoConfig.stallTimeoutMs], [GaplessVideoConfig.hardCuts],
+ * [GaplessVideoConfig.reuseDecoder] or [GaplessVideoConfig.playBeyondDecoderCapabilities] applies
+ * to the running players, from the next clip or cut, with no event. Any other change to
+ * [videoConfig], or to [webConfig] or a layer's [layerKinds], rebuilds them. Each layer then
+ * starts again what it was playing, or the asset a [GaplessController.play] was waiting for, and
+ * cuts to it as soon as it can show: a [GaplessEvent.Started] follows, with a new playback id. A
+ * video that was on screen goes on from where it was, on the same timeline when it had one; a
+ * page reloads. The layer is blank until then. A layer's staged asset is staged again.
  *
  * When this composable leaves the composition, playback stops, with no event. A player composed
  * later for the same controller resumes it the same way, unless the controller was given another
@@ -58,9 +62,11 @@ public fun GaplessPlayer(
 ) {
     val layers by controller.layers.collectAsState()
     // One count of decoders for every layer of this player.
-    val decoderBudget = remember(videoConfig) { videoConfig.maxVideoDecoders?.let { DecoderBudget(it, videoConfig.rejectOverDecoderLimit) } }
+    val decoderBudget = remember(videoConfig.maxVideoDecoders, videoConfig.rejectOverDecoderLimit) {
+        videoConfig.maxVideoDecoders?.let { DecoderBudget(it, videoConfig.rejectOverDecoderLimit) }
+    }
     // One count, too, of the decoders held for clips above 1080p.
-    val largeGuard = remember(videoConfig) { videoConfig.maxLargeVideoDecoders?.let { LargeVideoGuard(it) } }
+    val largeGuard = remember(videoConfig.maxLargeVideoDecoders) { videoConfig.maxLargeVideoDecoders?.let { LargeVideoGuard(it) } }
 
     Box(modifier = modifier) {
         RotatedContainer(rotation = rotation.degrees) {
@@ -104,7 +110,9 @@ private fun PlayerLayer(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val orchestrator = remember(controller, context, videoConfig, webConfig, decoderBudget, largeGuard, allow, surfaceView) {
+    // Settings that apply to running players don't build new ones; see updateVideoConfig below.
+    val buildConfig = videoConfig.withoutLiveSettings()
+    val orchestrator = remember(controller, context, buildConfig, webConfig, decoderBudget, largeGuard, allow, surfaceView) {
         PlayerOrchestrator(context, scope, controller.commands, videoConfig, webConfig, decoderBudget, allow, eagerVideo, surfaceView, largeGuard).also { o ->
             o.onError = { message -> controller.onPlaybackError(message) }
             o.onPreloadError = { assetId, message -> controller.onPreloadError(assetId, message) }
@@ -123,13 +131,16 @@ private fun PlayerLayer(
             // The controller can outlive this composable (e.g. in a ViewModel); don't let it keep
             // the released orchestrator, and through it the Context and WebViews, reachable.
             if (controller.isReadyProvider === isReady) controller.isReadyProvider = null
+            // Read before the players go, so the next ones resume the video where it was.
+            val resumeAt = orchestrator.videoPosition()
             orchestrator.release()
             // Only this layer: the controller of layer 0 is the one whose stop() stops them all.
-            controller.onPlayerDetached()
+            controller.onPlayerDetached(resumeAt)
         }
     }
 
     SideEffect { orchestrator.updateRotation(pageRotation) }
+    SideEffect { orchestrator.updateVideoConfig(videoConfig) }
 
     // Measured inside the rotation, so a 90 or 270 degree player reports the swapped size that
     // images are actually laid out at, and preloads decode at that size.
@@ -143,10 +154,16 @@ private fun PlayerLayer(
 
         // Each kind is see-through unless it is what the layer shows, and then only its asset's
         // placement is painted, so the layers below show everywhere else.
-        orchestrator.video?.Content(
-            modifier = Modifier.fillMaxSize(),
-            visible = active == ActiveContent.VIDEO || orchestrator.videoHold,
-        )
+        // Keyed by the engine: a rebuilt one has its own views, which an AndroidView composed
+        // for the old engine would never put on screen.
+        orchestrator.video?.let { engine ->
+            key(engine) {
+                engine.Content(
+                    modifier = Modifier.fillMaxSize(),
+                    visible = active == ActiveContent.VIDEO || orchestrator.videoHold,
+                )
+            }
+        }
 
         ImagePlayer(
             state = orchestrator.image.renderState,

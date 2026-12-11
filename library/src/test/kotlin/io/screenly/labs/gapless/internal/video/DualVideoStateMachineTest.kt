@@ -1371,6 +1371,47 @@ class DualVideoStateMachineTest {
     }
 
     @Test
+    fun `reuseDecoder turned on in place applies to the next clip prepared`() {
+        start()
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        pa.videoFormat = h264()
+        pa.ready()
+
+        engine.updateConfig(GaplessVideoConfig(reuseDecoder = true))
+        val b = video("b")
+        engine.prepare(b)
+        fakes.first { it !== pa }.tracks(h264())
+
+        assertEquals(2, pa.playlist.size)
+    }
+
+    @Test
+    fun `hard cuts turned on and off in place`() {
+        start()
+        val a = video("a")
+        playFirst(a)
+        engine.updateConfig(GaplessVideoConfig(hardCuts = true))
+        val b = video("b")
+        engine.prepare(b)
+        assertTrue("staged without a decoder", playerOf(b).videoOff)
+
+        engine.updateConfig(GaplessVideoConfig())
+        val c = video("c")
+        engine.prepare(c)
+        assertFalse(playerOf(c).videoOff)
+    }
+
+    @Test
+    fun `a clip resumed on new players starts at its position`() {
+        start()
+        val a = video("a").apply { startPositionMs = 4_200L }
+        engine.prepare(a)
+        assertEquals(4_200L, playerOf(a).position)
+    }
+
+    @Test
     fun `without reuseDecoder the next file is staged in the other slot`() {
         start()
         val a = video("a")

@@ -66,7 +66,7 @@ import kotlin.math.abs
 @OptIn(UnstableApi::class)
 internal class DualVideoStateMachine(
     private val context: Context,
-    private val config: GaplessVideoConfig = GaplessVideoConfig(),
+    private var config: GaplessVideoConfig = GaplessVideoConfig(),
     /** The decoders this engine shares with the other zones on screen; null to use its own two. */
     decoderBudget: DecoderBudget? = null,
     /** Draw on SurfaceViews, not TextureViews. See [GaplessVideoConfig.surfaceView]. */
@@ -266,6 +266,23 @@ internal class DualVideoStateMachine(
 
     // --- Staging a clip ---
 
+    /** The clip on screen and how far into it it is, or null with none playing. */
+    fun position(): Pair<UUID, Long>? {
+        val item = items[currentSlot] ?: return null
+        if (deferred[currentSlot] || pendingFlip != -1) return null
+        return item.playbackId to players[currentSlot].currentPosition
+    }
+
+    /**
+     * Takes the settings of [config] that apply without new players; see
+     * [GaplessVideoConfig.withoutLiveSettings]. The others must be what this engine was built with.
+     */
+    fun updateConfig(config: GaplessVideoConfig) {
+        this.config = config
+        hardCuts.setAlways(config.hardCuts)
+        watchdog.timeoutMs = config.stallTimeoutMs
+    }
+
     fun prepare(item: PlaybackItem.Video) {
         if (queued?.playbackId == item.playbackId && canQueue(item)) return
         if (probing?.playbackId == item.playbackId && isProbing(item)) return
@@ -404,7 +421,7 @@ internal class DualVideoStateMachine(
         p.volume = 0f
         p.setPlaybackSpeed(1f)
         setTracksOff(slot, false)
-        p.setMedia(item)
+        p.setMedia(item, item.startPositionMs)
         p.playWhenReady = false
 
         // With nothing playing here this clip is the one about to be on screen, so it counts as

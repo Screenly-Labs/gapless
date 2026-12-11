@@ -29,9 +29,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -65,6 +67,7 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_DECODERS = "decoders"
         const val EXTRA_REUSE = "reuse"
         const val EXTRA_TRIGGER = "trigger"
+        const val EXTRA_CONFIG_CHANGE_MS = "configChangeMs"
         val TRIGGER_POINTS_MS = listOf(1_500L, 3_200L, 4_700L, 2_300L, 5_700L, 3_900L)
         const val EXTRA_REJECT_OVER_LIMIT = "rejectOverLimit"
         const val EXTRA_ROTATION = "rotation"
@@ -188,9 +191,28 @@ class PlayerActivity : ComponentActivity() {
             else -> GaplessRotation.Deg0
         }
 
-        val videoConfig = videoConfig()
+        val baseConfig = videoConfig()
+        val configChangeMs = intent.getIntExtra(EXTRA_CONFIG_CHANGE_MS, 0).toLong()
 
         setContent {
+            // With configChangeMs, the config changes that often while playing: in turn a setting
+            // that applies to the running players and one that needs new ones.
+            var changes by remember { mutableIntStateOf(0) }
+            if (configChangeMs > 0) {
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        delay(configChangeMs)
+                        changes++
+                        Log.d("GaplessPlayer", "Config change $changes: " + if (changes % 2 == 1) "live" else "new players")
+                    }
+                }
+            }
+            val videoConfig = remember(changes) {
+                baseConfig.copy(
+                    stallTimeoutMs = baseConfig.stallTimeoutMs + (changes + 1) / 2 % 2,
+                    minBufferMs = baseConfig.minBufferMs + changes / 2 % 2,
+                )
+            }
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
                     GaplessPlayer(

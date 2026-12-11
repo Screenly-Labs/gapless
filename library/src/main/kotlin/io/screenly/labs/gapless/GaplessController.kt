@@ -166,8 +166,11 @@ public class GaplessController(
         data class Shown(val playbackId: UUID, val startedAt: Long?) : Intent
         data class Completed(val playbackId: UUID) : Intent
         data class DecoderLimit(val playbackId: UUID, val limit: Int, val rejected: Boolean) : Intent
-        /** The players this controller drives were released: they left the composition or are rebuilt. */
-        data object Detached : Intent
+        /**
+         * The players this controller drives were released: they left the composition or are
+         * rebuilt. [videoAt] is the video on screen then and how far into it it was.
+         */
+        data class Detached(val videoAt: Pair<UUID, Long>?) : Intent
         /** Players for this controller were created. */
         data object Attached : Intent
     }
@@ -194,6 +197,10 @@ public class GaplessController(
     // Set by Detached; dropped by any command of the host's, which says what to play instead.
     private var resumeAsset: GaplessAsset? = null
     private var resumeNext: GaplessAsset? = null
+
+    // Where in resumeAsset, a video, to start again, and the timeline it kept; see handleDetached.
+    private var resumePositionMs: Long? = null
+    private var resumeTimeline: VideoTimeline? = null
 
     // What the player last reported on screen, which is what Ended refers to. The current item
     // may not be on screen yet: it waits in pendingShow until the player reports it.
@@ -351,9 +358,12 @@ public class GaplessController(
         intents.trySend(Intent.PreloadError(assetId, message))
     }
 
-    /** The players for this controller were released. What they played resumes in the next ones. */
-    internal fun onPlayerDetached() {
-        intents.trySend(Intent.Detached)
+    /**
+     * The players for this controller were released. What they played resumes in the next ones, a
+     * video at [videoAt]'s position when it is the one on screen.
+     */
+    internal fun onPlayerDetached(videoAt: Pair<UUID, Long>? = null) {
+        intents.trySend(Intent.Detached(videoAt))
     }
 
     /** Players for this controller were created. */
@@ -388,6 +398,8 @@ public class GaplessController(
             is Intent.Start, is Intent.Play, is Intent.Stop, is Intent.GroupStage -> {
                 resumeAsset = null
                 resumeNext = null
+                resumePositionMs = null
+                resumeTimeline = null
             }
             else -> Unit
         }
@@ -403,7 +415,7 @@ public class GaplessController(
                 }
             }
             is Intent.Stop -> handleStop()
-            is Intent.Detached -> handleDetached()
+            is Intent.Detached -> handleDetached(intent.videoAt)
             is Intent.Attached -> handleAttached()
             is Intent.GroupStage -> intent.reply.complete(handleGroupStage(intent.asset))
             is Intent.GroupPlay -> handleGroupPlay(intent.asset)
@@ -476,7 +488,12 @@ public class GaplessController(
         stagePrepare(held)
     }
 
-    private fun handlePlay(asset: GaplessAsset, startAtMs: Long?) {
+    private fun handlePlay(
+        asset: GaplessAsset,
+        startAtMs: Long?,
+        resumeAt: Long? = null,
+        timeline: VideoTimeline? = null,
+    ) {
         generation++
         transitionJob?.cancel()
         // This play supersedes a waiting one, and what was held for after it.
@@ -496,6 +513,10 @@ public class GaplessController(
         // cut to a black or unbuffered surface.
         val item = toPlaybackItem(asset).also { it.preparedAt = System.currentTimeMillis() }
         item.anchor(startAtMs)
+        if (item is PlaybackItem.Video) {
+            if (resumeAt != null) item.startPositionMs = resumeAt
+            if (timeline != null) item.timeline = timeline
+        }
         preparedAsset = asset
         preparedItem = item
         waitingForOwnLoad = true
@@ -655,24 +676,33 @@ public class GaplessController(
         }
     }
 
-    private fun handleDetached() {
+    private fun handleDetached(videoAt: Pair<UUID, Long>?) {
         // A cut that was waiting for its asset is what the host last asked for; otherwise the
         // asset on screen. Whatever was staged behind it is staged again.
         val waiting = waitingForOwnLoad && transitionJob?.isActive == true
         val target = if (waiting) preparedAsset else currentAsset
         val next = if (waiting) heldPrepare else preparedAsset?.takeIf { preparedItem !== currentItem }
+        // The video on screen goes on where it was, on the timeline it kept if it had one.
+        val onScreen = (currentItem as? PlaybackItem.Video)?.takeIf { !waiting && it.playbackId == videoAt?.first }
         handleStop()
         resumeAsset = target
         resumeNext = next
+        resumePositionMs = onScreen?.let { videoAt?.second }
+        resumeTimeline = onScreen?.timeline
     }
 
     private fun handleAttached() {
         val asset = resumeAsset ?: return
         val next = resumeNext
+        val position = resumePositionMs
+        val timeline = resumeTimeline
         resumeAsset = null
         resumeNext = null
-        handleStart(asset)
-        if (next != null) stagePrepare(next) // held until the start's cut
+        resumePositionMs = null
+        resumeTimeline = null
+        // Cut to as soon as it can show, as an unstaged play() is: the screen is blank until then.
+        handlePlay(asset, startAtMs = null, resumeAt = position, timeline = timeline)
+        if (next != null) stagePrepare(next) // held until the cut
     }
 
     /**
