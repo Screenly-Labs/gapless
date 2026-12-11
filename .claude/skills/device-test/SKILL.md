@@ -55,6 +55,7 @@ A scenario fails on anything that means the library didn't play what it was give
 
 A warning is something the device may simply not manage. Report it, and say what it means for someone shipping on that device:
 
+- No decoder for an asset: the chip can't decode that codec at that size (AV1 is the usual one). The hardware decides this, and the library reports the clip and moves on. Say which codecs the device lacks.
 - Hard cuts: the device can't run two video decoders at once, so each cut between videos shows the last frame for a moment while the next clip's decoder opens. Common on low-end TVs.
 - Late cuts: the 95th percentile hold is over 500 ms. Check whether it comes with hard cuts.
 - Clips over the decoder limit, or a staged clip losing its decoder to the other layer: expected with two layers on a device with few decoders. `--ei decoders N` should match what the device has.

@@ -32,6 +32,10 @@ LAYER = re.compile(r"^\[(\w+)\] (.*)$")  # "[left] Started: ..." with two layers
 SLOT_ERROR = re.compile(r"^Slot \d+ \(([^)]*)\): (ERROR_CODE_\w+)")
 LIMIT = re.compile(r"^DecoderLimitReached: (\S+), limit (\d+), (not played|played over the limit)")
 OVER_LIMIT_ERROR = "No video decoder is free"  # the error that follows a clip refused by the limit
+# Errors that mean the device has no decoder for the clip, which is the hardware's doing.
+NO_DECODER = re.compile(r"No decoder on this device|FORMAT_UNSUPPORTED|EXCEEDS_CAPABILITIES|format_supported=NO")
+# ActivityManager kills that the test asked for ("am start -S", force-stop) or that aren't about memory.
+OWN_KILL = re.compile(r"\): (stop |force stop|remove task|crash|anr|bg anr|user request)", re.I)
 
 # What the video engine logs when it has to do something about the device. (text in the line, label)
 ENGINE_EVENTS = [
@@ -65,6 +69,17 @@ def slope_per_hour(points):
     return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den * 3600
 
 
+def run_length(run):
+    """Seconds between the script's "soak start" and "soak end" lines, or None for a run cut short."""
+    stamps = {}
+    path = os.path.join(run, "events.txt")
+    for l in open(path) if os.path.exists(path) else []:
+        m = re.match(r"(\S+ \S+) soak (start|end)", l)
+        if m:
+            stamps[m.group(2)] = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").timestamp()
+    return stamps["end"] - stamps["start"] if len(stamps) == 2 else None
+
+
 def summarize(run):
     """Returns the Markdown summary of a run and its figures as a dict, for samples/check."""
     manifest = json.load(open(MANIFEST))
@@ -94,16 +109,26 @@ def summarize(run):
     crashes, anrs, lmk_kills = [], 0, Counter()
     engine, retries = Counter(), defaultdict(Counter)
     over_limit, refused, limit = Counter(), Counter(), None
+    no_decoder = Counter()  # assets the device has no decoder for
     plane = Counter()
     fatal_at = None  # A FATAL EXCEPTION line waiting for the "Process:" line that names the app.
     starts = defaultdict(list)  # layer -> (start time, asset id)
     failures = defaultdict(list)  # layer -> times of errors, which hold the schedule up on purpose
     log_path = os.path.join(run, "logcat.txt")
+    # A log reader that outlives its run keeps appending whatever the device plays next. The run's
+    # length is known from the script's own start and end lines, so the log is cut off there,
+    # counted from the log's first line, since the device's clock needn't match the computer's.
+    length, log_start = run_length(run), None
     for line in open(log_path, errors="replace") if os.path.exists(log_path) else []:
         m = LINE.match(line.rstrip("\n"))
         if not m:
             continue
         day, clock, level, tag, _, msg = m.groups()
+        if length is not None:
+            at = parse_time(day, clock, year)
+            log_start = at if log_start is None else log_start
+            if at > log_start + length + 5:
+                break
         tag = tag.strip()
         if tag == "GaplessPlayer":
             layer = ""
@@ -122,12 +147,17 @@ def summarize(run):
                 failures[layer].append(parse_time(day, clock, year))
                 aid, _, text = msg[len("Error on "):].partition(": ")
                 # A clip the decoder limit refused is counted there, not as a playback error.
-                if not text.startswith(OVER_LIMIT_ERROR):
+                if NO_DECODER.search(text):
+                    no_decoder[aid] += 1
+                elif not text.startswith(OVER_LIMIT_ERROR):
                     errors[aid][text[:80]] += 1
             elif msg.startswith("PreloadError on "):
                 failures[layer].append(parse_time(day, clock, year))
                 aid, _, text = msg[len("PreloadError on "):].partition(": ")
-                preload_errors[aid][text[:80]] += 1
+                if NO_DECODER.search(text):
+                    no_decoder[aid] += 1
+                else:
+                    preload_errors[aid][text[:80]] += 1
             elif msg.startswith("PreloadMissed: "):
                 missed[msg.split()[1]] += 1
         elif tag == "GaplessVideo":
@@ -154,7 +184,8 @@ def summarize(run):
         elif tag == "ActivityManager" and "ANR in io.screenly.labs.gapless" in msg:
             anrs += 1
         elif ("lowmemorykiller" in tag or tag == "lmkd" or tag == "ActivityManager") \
-                and "io.screenly.labs.gapless" in msg and ("Kill" in msg or "kill" in msg):
+                and "io.screenly.labs.gapless" in msg and ("Kill" in msg or "kill" in msg) \
+                and not (tag == "ActivityManager" and OWN_KILL.search(msg)):
             lmk_kills["player" if ":player" in msg else "main"] += 1
 
     # The hold at a video cut: how long after a clip's scheduled end the next one began. Cuts with
@@ -164,9 +195,11 @@ def summarize(run):
     for layer, layer_starts in starts.items():
         layer_starts.sort()
         layer_failures = sorted(failures[layer])
-        for (t0, a0), (t1, _) in zip(layer_starts, layer_starts[1:]):
+        for (t0, a0), (t1, a1) in zip(layer_starts, layer_starts[1:]):
             asset = assets.get(a0)
-            if not asset or a0 in broken or not asset["mimeType"].startswith("video/"):
+            # A cut into a broken asset says nothing about cuts: a clip that fails as it starts is
+            # retried first, which holds the cut up.
+            if not asset or a0 in broken or a1 in broken or not asset["mimeType"].startswith("video/"):
                 continue
             if any(t0 < f < t1 for f in layer_failures):
                 continue
@@ -206,7 +239,11 @@ def summarize(run):
     p(f"- Crashes (FATAL EXCEPTION): {len(crashes)}" + (f", at {', '.join(crashes[:10])}" if crashes else ""))
     p(f"- ANRs: {anrs}; low-memory kills of the player process: {lmk_kills['player']}, "
       f"of the main process (launcher and watchdog): {lmk_kills['main']}")
+    launch_failures = []
     if os.path.exists(events):
+        launch_failures = [l.strip().split("launch failed: ", 1)[1] for l in open(events) if "launch failed: " in l]
+        if launch_failures:
+            p(f"- Launches the device refused: {len(launch_failures)}, first: {launch_failures[0]}")
         notable = [l.strip() for l in open(events) if "relaunch" in l or "unreachable" in l]
         if notable:
             p(f"- Script events: {len(notable)}, first: {notable[0]}")
@@ -230,6 +267,9 @@ def summarize(run):
                 p(f"- `{aid}` x{n}: {text}")
     else:
         p("No errors on working assets.")
+    if no_decoder:
+        p("")
+        p("No decoder on this device for: " + ", ".join(f"`{a}` x{n}" for a, n in no_decoder.most_common()) + ".")
     p("")
 
     p("## Video engine")
@@ -300,7 +340,8 @@ def summarize(run):
         unreachable=unreachable, no_player=no_player, off_screen=off_screen,
         crashes=len(crashes), anrs=anrs, kills=sum(lmk_kills.values()),
         unexpected=sum(sum(c.values()) for c in unexpected.values()),
-        missed=sum(missed.values()), engine=dict(engine),
+        missed=sum(missed.values()), engine=dict(engine), no_decoder=sorted(no_decoder),
+        launch_failures=launch_failures,
         retried=sum(sum(c.values()) for c in retries.values()),
         over_limit=sum(over_limit.values()), refused=sum(refused.values()),
         plane_closed=plane["closed"],

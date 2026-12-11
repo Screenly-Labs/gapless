@@ -23,7 +23,9 @@ def judge(f, flags):
     """Returns (failures, warnings) for one scenario's figures."""
     fail, warn = [], []
     engine = lambda text: f["engine"].get(LABEL[text], 0)
-    if f["started"] == 0 and "no-starts" not in flags:
+    if f["launch_failures"]:
+        fail.append(f"the device refused to launch the app: {f['launch_failures'][0]}")
+    elif f["started"] == 0 and "no-starts" not in flags:
         fail.append("nothing started playing")
     if f["crashes"]:
         fail.append(f"{f['crashes']} crashes")
@@ -42,6 +44,8 @@ def judge(f, flags):
     if f["refused"]:
         fail.append(f"{f['refused']} clips refused by the decoder limit")
 
+    if f["no_decoder"]:
+        warn.append(f"the device has no decoder for: {', '.join(f['no_decoder'])}")
     if f["no_player"] or f["off_screen"] or f["unreachable"]:
         warn.append(f"samples without the player: {f['no_player']} not running, "
                     f"{f['off_screen']} off screen, {f['unreachable']} device unreachable")
