@@ -77,6 +77,12 @@ internal interface VideoSurfaces {
     val drawnByApp: Boolean get() = false
 
     /**
+     * Runs [then] once the window has drawn what was just changed, or straight away where frames
+     * go to the screen without waiting for the app to draw them.
+     */
+    fun afterNextDraw(then: () -> Unit) = then()
+
+    /**
      * [active] is the slot on screen and keeps its view, the one it draws on if it draws on one;
      * the other slot gets the other view.
      */
@@ -172,6 +178,13 @@ internal class TextureSurfaces(context: Context) : VideoSurfaces {
                 }
             }
         })
+    }
+
+    // The first refresh after a change draws it; the callback of the one after that runs once it has.
+    override fun afterNextDraw(then: () -> Unit) {
+        Choreographer.getInstance().postFrameCallback {
+            Choreographer.getInstance().postFrameCallback { then() }
+        }
     }
 
     override fun ensureOwnView(slot: Int, keepShown: Boolean) {

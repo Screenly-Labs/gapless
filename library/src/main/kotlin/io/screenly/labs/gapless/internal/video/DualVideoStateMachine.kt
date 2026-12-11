@@ -401,8 +401,19 @@ internal class DualVideoStateMachine(
         // A parked clip has no tracks to render, so it is ready at once and its clock would run
         // while hardCut() rebinds the views and opens its decoder: the frames due by then would be
         // skipped. hardCut() starts it once its first frame is drawn.
-        if (!deferred[target]) p.playWhenReady = true
-        starts.expect(target, item.playbackId, afterReady = startsOver)
+        if (!deferred[target]) {
+            // A staged clip on a TextureView is shown once the window draws the swap of views, and
+            // a slow TV took 60 to 100 ms to get there. Running meanwhile, the clip released frames
+            // that no draw picked up: it went from its first frame to its fourth. It waits on its
+            // first frame until the swap is drawn, then runs.
+            val generation = slotGeneration[target]
+            surfaces.afterNextDraw {
+                if (!released && slotGeneration[target] == generation && target == currentSlot) {
+                    players[target].playWhenReady = true
+                }
+            }
+        }
+        starts.expect(target, item.playbackId, afterReady = startsOver, afterShown = surfaces.drawnByApp)
         currentSlot = target
         watchdog.reset()
         watchdog.start()
@@ -608,7 +619,9 @@ internal class DualVideoStateMachine(
      */
     private fun releaseSlot(slot: Int) {
         if (!surfaces.shared) {
-            clearSlot(slot, keepFrame = false)
+            // Its view is hidden now, and keeps its layout until a clip is staged in it. Clearing
+            // it here would lay the layer out again at the moment the new clip starts.
+            clearSlot(slot, keepFrame = true)
             return
         }
         players[slot].pause()

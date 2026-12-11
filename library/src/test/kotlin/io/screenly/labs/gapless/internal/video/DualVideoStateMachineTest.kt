@@ -1188,6 +1188,21 @@ class DualVideoStateMachineTest {
     }
 
     @Test
+    fun `on TextureViews a staged clip runs once the swap of views has been drawn`() {
+        start()
+        playFirst(video("a"))
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+
+        engine.play(b)
+        assertFalse("held on its first frame until the window draws the swap", pb.mock.playWhenReady)
+
+        idle(100)
+        assertTrue(pb.mock.playWhenReady)
+    }
+
+    @Test
     fun `a staged clip reaching its end is not reported`() {
         start()
         val a = video("a")
