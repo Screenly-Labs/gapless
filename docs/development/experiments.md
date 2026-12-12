@@ -94,9 +94,10 @@ At 75 ms, TextureView lost a third of its frames and stuttered 15 to 25 times as
 | SurfaceView cuts with the same and mixed formats, one-second clips, hard cuts on both views, one decoder on SurfaceView, triggered cuts, sound | No change on any of the three devices. |
 | Sync between the two TCL TVs, 120 s, SurfaceView | Pictures apart at cuts: median 8 ms, worst 24 at 50 ms; median 14, worst 22 at 100 ms. During clips 11 / 27 against 10 / 26. No difference. |
 | Same, TextureView | At cuts: median 1, worst 8 at 50 ms; median 6, worst 45 at 100 ms. During clips 3 / 10 against 7 / 44. Possibly worse, on only 7 and 8 cuts in common: needs a longer run. |
+| An hour's soak on the Fire stick, SurfaceView, the `soak` playlist | 749 assets started, no crashes, ANRs, player restarts, errors on working assets, hard cuts, lost decoders or stalls. 358 video cuts: median 4 ms, 95th percentile 40 ms, worst 213 ms. Player memory flat (trend -3 MB an hour), CPU 24% of one core. |
 | Synced scenarios on one device | Looked broken at 100 ms (a clip "never on screen" in 7 of 9 runs, against 2 of 9 at 50 ms), but the picture was right: `Started` and `Ended` came at the same moments. The diagnostics label a frame with the clip its slot holds when Media3 schedules the frame, which is up to the threshold before it's shown, so frames got credited to the next clip. A measuring bug to fix before these scenarios can judge the threshold. |
 
-Still to run: an hour's soak on the Fire stick on SurfaceView at 100 ms, a longer TextureView sync run, and 67 and 83 ms against 75 ms to test the refresh explanation.
+Still to run: a longer TextureView sync run, and 67 and 83 ms against 75 ms to test the refresh explanation.
 
 Leaning towards 100 ms on SurfaceView only, where all of the gain is, and Media3's default on TextureView, which avoids both the TextureView sync question and the trap.
 
