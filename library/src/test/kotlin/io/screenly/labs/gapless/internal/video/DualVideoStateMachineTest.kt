@@ -144,6 +144,67 @@ class DualVideoStateMachineTest {
     }
 
     @Test
+    fun `a live stream whose media ends is reconnected, not completed, and fails once retries run out`() {
+        start()
+        val recoveries = recordRecoveries()
+        val cam = video("cam")
+        playFirst(cam)
+        val p = playerOf(cam)
+        p.duration = C.TIME_UNSET
+
+        p.end()
+        assertTrue("a camera that stopped sending isn't done", completions.isEmpty())
+        assertEquals(listOf(GaplessEvent.Recovered.Cause.Error), recoveries.map { it.cause })
+        assertEquals(1, p.stops)
+
+        // The last retry rebuilds the player, so the clip's player is looked up each time.
+        repeat(2) {
+            idle(4_000)
+            playerOf(cam).apply { duration = C.TIME_UNSET }.end()
+        }
+        assertEquals(3, recoveries.size)
+        assertTrue(errors.isEmpty())
+        idle(4_000)
+        playerOf(cam).apply { duration = C.TIME_UNSET }.end()
+        assertTrue(completions.isEmpty())
+        assertEquals("reported once the retries run out", 1, errors.size)
+    }
+
+    @Test
+    fun `a stream that plays on for a while after a retry gets its full retries back`() {
+        start()
+        val recoveries = recordRecoveries()
+        val cam = video("cam")
+        playFirst(cam)
+        val p = playerOf(cam)
+        p.duration = C.TIME_UNSET
+        p.end()
+        assertEquals(listOf(1), recoveries.map { it.attempt })
+
+        // It reconnects and plays on for 40 seconds, drawing as it goes.
+        idle(1_100)
+        p.decoderOpened()
+        p.firstFrame()
+        p.ready()
+        repeat(40) {
+            p.position += 1_000
+            p.releaseFrame()
+            idle(1_000)
+        }
+        p.end()
+        assertEquals("counted from 1 again", listOf(1, 1), recoveries.map { it.attempt })
+    }
+
+    @Test
+    fun `a file reaching its end is completed as before`() {
+        start()
+        val a = video("a")
+        playFirst(a)
+        playerOf(a).end()
+        assertEquals(listOf(a.playbackId), completions)
+    }
+
+    @Test
     fun `a staged file with sound and no video plays over the background and starts when it plays`() {
         start()
         val recoveries = recordRecoveries()
@@ -662,6 +723,27 @@ class DualVideoStateMachineTest {
         engine.play(b)
         assertEquals("its decoder opens at its cut, a hard cut", prepares + 1, pb.prepares)
         assertFalse("held paused until it draws", pb.mock.playWhenReady)
+    }
+
+    @Test
+    fun `a staged stream whose source sent nothing waits for it, and cuts stay seamless`() {
+        start()
+        val recoveries = recordRecoveries()
+        playFirst(video("a"))
+        val cam = video("cam")
+        engine.prepare(cam)
+        val p = playerOf(cam)
+        p.buffered = 0L
+        val stops = p.stops
+        p.decoderOpened()
+
+        idle(12_000)
+        assertEquals("not parked", stops, p.stops)
+        assertTrue("no decoder fault reported", recoveries.isEmpty())
+
+        p.buffered = 2_000L
+        idle(6_000)
+        assertEquals("a decoder with data that still draws nothing is parked", stops + 1, p.stops)
     }
 
     @Test
@@ -2230,6 +2312,8 @@ class DualVideoStateMachineTest {
         var speed = 1f
         val seeks = mutableListOf<Long>()
         var duration = 60_000L
+        /** How much media the player holds ahead of its position; none means its source sent nothing. */
+        var buffered = 2_000L
         var frameRate = 30f
         /** The formats the player reports for the clip it plays; null leaves the defaults. */
         var videoFormat: Format? = null
@@ -2333,6 +2417,7 @@ class DualVideoStateMachineTest {
                 seeks += firstArg<Long>()
             }
             every { mock.duration } answers { duration }
+            every { mock.totalBufferedDuration } answers { buffered }
             every { mock.videoFormat } answers { videoFormat ?: Format.Builder().setFrameRate(frameRate).build() }
             every { mock.audioFormat } answers { audioFormat }
         }
