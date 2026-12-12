@@ -14,6 +14,7 @@ import io.screenly.labs.gapless.GaplessWebConfig
 import io.screenly.labs.gapless.internal.image.ImageStateMachine
 import io.screenly.labs.gapless.internal.video.DecoderBudget
 import io.screenly.labs.gapless.internal.video.LargeVideoGuard
+import io.screenly.labs.gapless.internal.video.LayerProbe
 import io.screenly.labs.gapless.internal.video.DualVideoStateMachine
 import io.screenly.labs.gapless.internal.web.WebStateMachine
 import kotlinx.coroutines.CancellationException
@@ -59,6 +60,8 @@ internal class PlayerOrchestrator(
     private val surfaceView: Boolean = false,
     /** The decoders for clips above 1080p this layer shares with the player's other layers. */
     private val largeGuard: LargeVideoGuard? = null,
+    /** Where the video engine reports frames and cuts, for measuring playback. */
+    private val diagnostics: LayerProbe? = null,
 ) {
     private val context = context
 
@@ -202,7 +205,7 @@ internal class PlayerOrchestrator(
     }
 
     private fun newVideoEngine() =
-        DualVideoStateMachine(context, videoConfig, decoderBudget, surfaceView, largeGuard)
+        DualVideoStateMachine(context, videoConfig, decoderBudget, surfaceView, largeGuard, diagnostics)
 
     /** Why this layer won't take [item], or null when it will. */
     private fun refusal(item: PlaybackItem): String? {

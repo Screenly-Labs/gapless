@@ -1,3 +1,5 @@
+@file:OptIn(GaplessDiagnosticsApi::class)
+
 package io.screenly.labs.gapless
 
 import androidx.compose.foundation.layout.Box
@@ -20,6 +22,7 @@ import io.screenly.labs.gapless.internal.RotatedContainer
 import io.screenly.labs.gapless.internal.image.ImagePlayer
 import io.screenly.labs.gapless.internal.video.DecoderBudget
 import io.screenly.labs.gapless.internal.video.LargeVideoGuard
+import io.screenly.labs.gapless.internal.video.LayerProbe
 import io.screenly.labs.gapless.internal.web.WebPlayer
 import java.util.UUID
 
@@ -60,6 +63,37 @@ public fun GaplessPlayer(
     webConfig: GaplessWebConfig = GaplessWebConfig(),
     layerKinds: Map<Int, Set<GaplessAsset.Kind>> = emptyMap(),
 ) {
+    Player(controller, modifier, rotation, videoConfig, webConfig, layerKinds, diagnostics = null)
+}
+
+/**
+ * The same [GaplessPlayer], reporting every video frame, cut and decoder count to [diagnostics],
+ * for measuring playback. Changing [diagnostics] rebuilds the players.
+ */
+@GaplessDiagnosticsApi
+@Composable
+public fun GaplessPlayer(
+    controller: GaplessController,
+    diagnostics: GaplessDiagnostics,
+    modifier: Modifier = Modifier,
+    rotation: GaplessRotation = GaplessRotation.Deg0,
+    videoConfig: GaplessVideoConfig = GaplessVideoConfig(),
+    webConfig: GaplessWebConfig = GaplessWebConfig(),
+    layerKinds: Map<Int, Set<GaplessAsset.Kind>> = emptyMap(),
+) {
+    Player(controller, modifier, rotation, videoConfig, webConfig, layerKinds, diagnostics)
+}
+
+@Composable
+private fun Player(
+    controller: GaplessController,
+    modifier: Modifier,
+    rotation: GaplessRotation,
+    videoConfig: GaplessVideoConfig,
+    webConfig: GaplessWebConfig,
+    layerKinds: Map<Int, Set<GaplessAsset.Kind>>,
+    diagnostics: GaplessDiagnostics?,
+) {
     val layers by controller.layers.collectAsState()
     // One count of decoders for every layer of this player.
     val decoderBudget = remember(videoConfig.maxVideoDecoders, videoConfig.rejectOverDecoderLimit) {
@@ -85,6 +119,7 @@ public fun GaplessPlayer(
                         eagerVideo = layer == 0,
                         // A SurfaceView can't be turned, so a rotated player draws on TextureViews.
                         surfaceView = videoConfig.surfaceView && rotation == GaplessRotation.Deg0,
+                        diagnostics = remember(diagnostics, layer) { diagnostics?.let { LayerProbe(it, layer) } },
                     )
                 }
             }
@@ -106,14 +141,15 @@ private fun PlayerLayer(
     allow: Set<GaplessAsset.Kind>,
     eagerVideo: Boolean,
     surfaceView: Boolean,
+    diagnostics: LayerProbe?,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     // Settings that apply to running players don't build new ones; see updateVideoConfig below.
     val buildConfig = videoConfig.withoutLiveSettings()
-    val orchestrator = remember(controller, context, buildConfig, webConfig, decoderBudget, largeGuard, allow, surfaceView) {
-        PlayerOrchestrator(context, scope, controller.commands, videoConfig, webConfig, decoderBudget, allow, eagerVideo, surfaceView, largeGuard).also { o ->
+    val orchestrator = remember(controller, context, buildConfig, webConfig, decoderBudget, largeGuard, allow, surfaceView, diagnostics) {
+        PlayerOrchestrator(context, scope, controller.commands, videoConfig, webConfig, decoderBudget, allow, eagerVideo, surfaceView, largeGuard, diagnostics).also { o ->
             o.onError = { message -> controller.onPlaybackError(message) }
             o.onPreloadError = { assetId, message -> controller.onPreloadError(assetId, message) }
             o.onPreloadMissed = { assetId, elapsedMs -> controller.onPreloadMissed(assetId, elapsedMs) }
