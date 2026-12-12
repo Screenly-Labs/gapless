@@ -268,6 +268,10 @@ public class GaplessController(
      * Cuts to [asset] like [play], and keeps a video on a timeline for as long as it plays.
      * Experimental: see [ExperimentalGaplessApi].
      *
+     * The cut is now, whatever [startAtMs] says: call this at the clip's start time, and stage it
+     * ahead with [prepareNext]. Called early, the clip starts at once and runs ahead of its
+     * timeline until it is seeked back to its start.
+     *
      * @param startAtMs For video: when the clip's position should be zero, on the controller's
      * clock (the [GaplessClock] given to the constructor, otherwise the wall clock). A clip that
      * started late plays up to 5% faster until it has caught up, over about two seconds; one that

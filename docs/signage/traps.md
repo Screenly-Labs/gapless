@@ -11,6 +11,7 @@ Things that look like library bugs and aren't, or that only show up on some devi
 - **A clip that stalls only when the next one is staged.** Some chips can't run two decoders together even though both open. Watch for `Recovered` with `otherDecoderOpen` and turn on `hardCuts` for that device. See [events](events.md#a-device-that-keeps-recovering).
 - **A few frames lost after a hard cut.** About one frame on TextureView is expected (issue #115). More than that, look for main-thread work in the app at the moment of the cut, such as recomposing a big tree on `Started`.
 - **Stutter in video beside an animated page,** on TextureView. Every video frame redraws the window, page included. Use SurfaceView, or calm the page.
+- **A synced clip shows its opening twice.** `play(asset, startAtMs)` cuts when it is called; `startAtMs` only places the clip's zero. Called ahead of the start time, the clip runs early, then seeks back to its start once it is half a second ahead. Stage with `prepareNext` early and call `play` at the start time.
 - **A decoder pushed past its limits stays broken.** On some chips (seen on an Amlogic stick with an 8K clip), a decoder that failed badly leaves the device unable to open new decoders until a reboot. This is why `playBeyondDecoderCapabilities` is off by default.
 
 ## Pages
