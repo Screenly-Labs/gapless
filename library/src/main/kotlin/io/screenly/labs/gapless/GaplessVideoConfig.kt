@@ -30,9 +30,12 @@ package io.screenly.labs.gapless
  * another is a hard cut, where the outgoing clip holds its last frame while the next clip's decoder
  * opens. [GaplessController.prepareNext] still accepts a video and opens its file or stream, so the
  * cut only has to open the decoder.
- * Off by default. The player already switches to hard cuts on its own when a second decoder fails to
- * open; turn this on for devices where running two decoders at once doesn't fail but goes wrong
- * another way, such as glitches, a crashed media service or a hung decoder. Cuts to images and web
+ * Off by default. The player switches to hard cuts on its own only when a second decoder fails to
+ * open or draws nothing, since the next clip can't be staged then, and reports that as a
+ * [GaplessEvent.Recovered]. Running two decoders can also go wrong in ways that don't fail outright,
+ * such as glitches, a crashed media service, a hung decoder or the clip on screen losing its
+ * decoder; the player doesn't guess from those, and reports what it can as
+ * [GaplessEvent.Recovered] for the app to decide. Cuts to images and web
  * pages are unaffected, as is the first clip given to [GaplessController.start].
  * @param maxVideoDecoders The most video decoders the player uses at once, across all its layers,
  * or null for no limit. Each layer that plays video uses up to two: one for the clip on screen and

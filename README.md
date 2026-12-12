@@ -160,7 +160,7 @@ GaplessPlayer(
         enableChromeDebugging  = true,         // enable for development builds
         allowThirdPartyCookies = true,
         mixedContentMode       = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW,
-        userAgent              = null,         // null uses the WebView system default
+        userAgent              = DESKTOP_UA,   // null (default) keeps the WebView's own
         configureWebView       = { view -> view.settings.allowFileAccess = true },
     ),
     layerKinds   = mapOf(1 to setOf(GaplessAsset.Kind.Image)),   // optional; what each layer may play
@@ -171,6 +171,15 @@ GaplessPlayer(
 [Several things on screen at once](#several-things-on-screen-at-once).
 
 When the asset list is empty, the player renders nothing (transparent/black).
+
+Pages get the WebView's own user agent unless `userAgent` says otherwise. It tells sites they are on an
+Android device, and some then serve their mobile layout, which on a TV is a narrow column. To get the
+layout a desktop browser gets, give a desktop browser's string, and keep its version current:
+
+```kotlin
+const val DESKTOP_UA =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+```
 
 **`configureWebView`** is for WebView settings the config doesn't cover: file access, cookies, a
 `WebChromeClient` for console messages or permission prompts, or a JavaScript interface of your own. It runs
@@ -415,8 +424,10 @@ says which fault, `attempt` how many retries the clip has had, and `otherDecoder
 had a second decoder open for another clip at the time, usually the next one staged.
 
 That last one is for devices that can't run two decoders at once. On some of them the staged clip's
-decoder stalls the clip on screen, or takes its decoder, with no error. If faults on a device keep
-coming with `otherDecoderOpen` set, turn on `hardCuts` for it. It applies to the running player, and
+decoder stalls the clip on screen, or takes its decoder, with no error. The library only switches to
+hard cuts by itself when the second decoder won't open or draws nothing, since the next clip can't be
+staged then; that comes as a `Recovered` with `attempt` 0 for the staged clip. It doesn't guess from
+the other faults. If they keep coming on a device with `otherDecoderOpen` set, turn on `hardCuts` for it. It applies to the running player, and
 the app can keep the choice for that device:
 
 ```kotlin
@@ -454,9 +465,15 @@ Video failures are retried inside the player before you hear about them:
   instead. Formats that only a software decoder supports play in software either way.
 - Muted clips (`volume = 0`) don't select an audio track at all, so they need no audio decoder and an audio
   output failure can't stop them.
-- Some devices can't run two hardware decoders at once, which seamless cuts need. When the second decoder fails to open, the player switches to hard cuts: the old clip
+- Some devices can't run two hardware decoders at once, which seamless cuts need. When the second decoder fails to
+  open or draws nothing, the player switches to hard cuts, and says so with a `Recovered`: the old clip
   holds its last frame while the new one starts, instead of failing. If the new clip's decoder still won't
   open once the old one is released, the clip was the problem: it is reported and seamless cuts resume.
+  The clip on screen losing its decoder to the staged one is reported too, but doesn't switch anything:
+  whether that device should get `hardCuts` is the app's call.
+- A file with sound and no video track, such as an MP3 given as a video, plays over the asset's
+  `backgroundColor`, holds no video decoder and is reported started once it plays. Whether to give the
+  library such files is the app's choice.
 - On some devices two decoders open but running them together goes wrong in other ways, such as glitches, a
   crashed media service or a hung decoder. For those, `hardCuts = true` makes every video-to-video cut a hard
   cut from the start: while another clip plays, the next clip's file or stream is opened but its decoder is

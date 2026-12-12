@@ -144,19 +144,48 @@ class DualVideoStateMachineTest {
     }
 
     @Test
-    fun `a staged file with sound and no video is refused at once, not retried`() {
+    fun `a staged file with sound and no video plays over the background and starts when it plays`() {
         start()
+        val recoveries = recordRecoveries()
         playFirst(video("a"))
         val b = video("b")
         engine.prepare(b)
         val pb = playerOf(b)
-        val prepares = pb.prepares
-
         pb.tracks(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_MPEG).build())
-        assertEquals(listOf("b"), preloadErrors)
-        idle(2_000)
-        assertEquals(prepares, pb.prepares)
-        assertTrue(errors.isEmpty())
+        pb.ready()
+        assertTrue("ready with no frame to draw", engine.isNextReady)
+
+        engine.play(b)
+        idle(50)
+        val state = engine.renderState
+        assertEquals("the layer shows its background", state.activeSlot, state.blankSlot)
+        assertTrue(starts.none { it.first == b.playbackId })
+
+        pb.listener.onIsPlayingChanged(true)
+        idle(50)
+        assertTrue("started once it plays", starts.any { it.first == b.playbackId })
+
+        idle(10_000)
+        assertTrue("no wait for a frame that never comes", recoveries.isEmpty() && errors.isEmpty() && preloadErrors.isEmpty())
+    }
+
+    @Test
+    fun `a file with sound and no video parked for a hard cut needs no decoder and cuts at once`() {
+        start(GaplessVideoConfig(hardCuts = true))
+        playFirst(video("a"))
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+        pb.tracks(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_MPEG).build())
+        pb.ready()
+
+        engine.play(b)
+        idle(50)
+        val state = engine.renderState
+        assertEquals("cut at once, not held for a first frame", state.activeSlot, state.blankSlot)
+        pb.listener.onIsPlayingChanged(true)
+        idle(50)
+        assertTrue(starts.any { it.first == b.playbackId })
     }
 
     @Test
@@ -874,8 +903,9 @@ class DualVideoStateMachineTest {
     }
 
     @Test
-    fun `the playing clip losing its decoder on two cuts in a row switches to hard cuts`() {
+    fun `the playing clip losing its decoder on cut after cut leaves the choice of hard cuts to the app`() {
         start()
+        val recoveries = recordRecoveries()
         val a = video("a")
         playFirst(a)
         val b = video("b")
@@ -883,10 +913,11 @@ class DualVideoStateMachineTest {
         val c = video("c")
         cutAfterReclaim(playing = b, next = c)
 
+        assertEquals("each loss is reported", 2, recoveries.count { it.otherOpen && it.cause == GaplessEvent.Recovered.Cause.Decoder })
         val d = video("d")
         engine.prepare(d)
-        assertEquals("staging no longer opens a second decoder", 0, playerOf(d).preparesSinceMedia)
-        assertTrue(engine.isNextReady)
+        assertEquals("staging still opens a second decoder", 1, playerOf(d).preparesSinceMedia)
+        assertFalse(engine.isNextReady)
     }
 
     @Test

@@ -81,7 +81,7 @@ The scenarios also run as ordinary instrumented tests (`./gradlew :devicetest:co
 | `trim_memory_texture` | tells the app memory is critically low, twice | keep playing |
 | `broken_texture` | three broken files between good ones | get past them |
 | `broken_pages_texture` | a page whose renderer crashes and one that hangs | get past them |
-| `audio_only_texture` | an M4A and an MP3 with no video track, given as videos | refuse both, and play the clips after them |
+| `audio_only_texture` | an M4A and an MP3 with no video track, given as videos | play both over the layer's background, report each started, and play the clips after them |
 | `animated_texture` | animated GIF and WebP, 4 loops | complete a GIF set to play 3 times on every loop, miss no preload, start no later than on the first loop |
 | `images_texture` | every image type back to back, twice | |
 | `pages_texture` | pages back to back, starting with one | |

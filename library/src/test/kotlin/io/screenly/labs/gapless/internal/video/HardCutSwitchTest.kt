@@ -84,40 +84,4 @@ class HardCutSwitchTest {
 
         assertFalse(switch.on)
     }
-
-    @Test
-    fun `the playing clip losing its decoder once is not enough`() {
-        val switch = HardCutSwitch(always = false)
-
-        switch.onPlayingDecoderLost()
-        switch.onPlayingDecoderLost() // the same cut again
-        switch.onCut()
-
-        assertFalse(switch.on)
-    }
-
-    @Test
-    fun `losing it on two cuts in a row turns the switch on for good`() {
-        val switch = HardCutSwitch(always = false)
-
-        switch.onPlayingDecoderLost()
-        switch.onCut()
-        switch.onPlayingDecoderLost()
-
-        assertTrue(switch.on)
-        switch.reset()
-        assertTrue("it was never on trial", switch.on)
-    }
-
-    @Test
-    fun `a clean cut in between starts the count again`() {
-        val switch = HardCutSwitch(always = false)
-
-        switch.onPlayingDecoderLost()
-        switch.onCut()
-        switch.onCut() // nothing was lost during this clip
-        switch.onPlayingDecoderLost()
-
-        assertFalse(switch.on)
-    }
 }

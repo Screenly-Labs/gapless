@@ -247,6 +247,7 @@ class Analysis(private val scenario: Scenario, private val run: ScenarioRunner.R
     /** Clips that the screen never showed a frame of, where it reports frames at all. */
     val unseenClips: List<String> = clips.filter { c ->
         c.shown == 0 && c.assetId.substringBefore('#') !in scenario.failing &&
+            !Media.sample(c.assetId.substringBefore('#')).soundOnly &&
             playsByLayer[c.layer].orEmpty().none { it.assetId == c.assetId && isExcused(it.dueNs) }
     }.map { it.assetId }
 

@@ -7,8 +7,9 @@ import android.webkit.WebView
  * Configuration for WebView instances created by the library.
  *
  * @param enableChromeDebugging Enables remote debugging via Chrome DevTools. Off by default; enable during development.
- * @param userAgent User-agent string sent with every request. Null uses the WebView system default.
- * Defaults to a desktop Chrome UA so sites serve their full layout rather than a mobile version.
+ * @param userAgent User-agent string sent with every request. Null, the default, keeps the WebView's
+ * own, which tells sites they are on an Android device; some then serve their mobile layout. Set a
+ * desktop browser's string to get the full layout instead.
  * @param allowThirdPartyCookies Whether to accept third-party cookies. Off by default.
  * @param mixedContentMode How to handle HTTPS pages loading HTTP sub-resources.
  * Defaults to [WebSettings.MIXED_CONTENT_NEVER_ALLOW].
@@ -29,7 +30,7 @@ import android.webkit.WebView
  */
 public data class GaplessWebConfig(
     val enableChromeDebugging: Boolean = false,
-    val userAgent: String? = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+    val userAgent: String? = null,
     val allowThirdPartyCookies: Boolean = false,
     val mixedContentMode: Int = WebSettings.MIXED_CONTENT_NEVER_ALLOW,
     val configureWebView: ((WebView) -> Unit)? = null,

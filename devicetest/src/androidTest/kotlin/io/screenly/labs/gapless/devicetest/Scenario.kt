@@ -273,12 +273,12 @@ data class Scenario(
             }
         }
 
-        /** A file with sound and no video must be refused, staged or played, and the next clip play. */
-        private val audioOnlyRefused: (Analysis) -> List<String> = { a ->
+        /** A file with sound and no video plays like a clip, with no error, and the next clip plays after it. */
+        private val audioOnlyPlays: (Analysis) -> List<String> = { a ->
             listOf("audio_only_m4a", "audio_only_mp3").flatMap { name ->
                 buildList {
-                    if (a.errorsFor(name).isEmpty()) add("$name wasn't refused")
-                    if (a.playsOf(name).any { a.startsOf(it) > 0 }) add("$name was reported started")
+                    a.errorsFor(name).forEach { add("$name: $it") }
+                    if (a.playsOf(name).none { a.startsOf(it) > 0 }) add("$name was never reported started")
                 }
             }
         }
@@ -404,11 +404,12 @@ data class Scenario(
                     playlist("image_jpg", "page_timer", "page_script", "h264_720p30", "page_timer", "image_png", layer = 1, placement = GaplessPlacement(0.5f, 0f, 0.5f, 1f)),
                 ),
             ),
-            // Files with sound and no video, given as videos (#112): refused, never played over a blank layer.
+            // Files with sound and no video, given as videos: played over the layer's background,
+            // started on time, and the clips after them play.
             Scenario(
                 "audio_only_texture", texture,
                 listOf(playlist("h264_1080p30", "audio_only_m4a", "h264_1080p30", "audio_only_mp3", "h264_1080p30", volume = 1f)),
-                failing = setOf("audio_only_m4a", "audio_only_mp3"), check = audioOnlyRefused,
+                check = audioOnlyPlays,
             ),
             // Broken files and pages, which have to be got past.
             Scenario("broken_texture", texture, listOf(broken()), failing = setOf("broken_garbage", "broken_truncated", "broken_missing")),
