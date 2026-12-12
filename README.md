@@ -8,10 +8,7 @@ Gapless was created by [514sid](https://github.com/514sid), who wrote and mainta
 
 ## Tested on
 
-| Device | Result |
-| :----- | :----- |
-| Amazon Fire Stick 4K | UHD video gapless playback |
-| Xiaomi TV Stick 4K (MiTV-AYFR0: Amlogic S4, Android 11, 2 GB) | Seamless 1080p cuts on TextureView and SurfaceView (about 10 ms at the median), two layers, sound. H.264, HEVC, VP9 and AV1 at 1080p. 4K HEVC plays, with hard cuts between 4K clips; 4K H.264 is refused, since its H.264 decoder declares 1080p. Checked on a 1080p display. |
+Amazon Fire TV Stick 4K, Xiaomi TV Stick 4K, a TCL Android TV, and boxes on Rockchip RK3528 and Allwinner H616 chips. [Tested devices](docs/devices/README.md) has what works on each, a config to start from and the known issues.
 
 ---
 

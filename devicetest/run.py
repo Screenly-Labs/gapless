@@ -528,7 +528,7 @@ def finish(args, out_dir, device, results, statuses, messages, baseline_name, mo
         sys.exit(1)
     if args.publish:
         page = publish(device, results, statuses, model_slug)
-        print(f"Wrote {os.path.relpath(page, ROOT)}: link it from the README's Tested on row")
+        print(f"Wrote {os.path.relpath(page, ROOT)}: add the device to docs/devices/README.md")
     if any(c[4] for c in changes) and not published:
         sys.exit(3)
 
