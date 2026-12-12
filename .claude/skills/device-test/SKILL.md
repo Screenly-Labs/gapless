@@ -18,18 +18,21 @@ Don't run two tests on one device at once, and don't start a test on a device an
 
 ## Which test
 
-Start with the on-device tests in `library/src/androidTest` (see `docs/device-tests.md`): about two minutes, a plain pass or fail on whether clips start, end and survive a rebuild. Run them after any change to the library. The tests below measure how well it plays, and take longer.
+Start with the device scenarios (see `docs/device-scenarios.md`). They play every mode (two decoders or one reused, TextureView and SurfaceView, hard cuts, triggered cuts, two layers, 4K, sound, config changes, broken files), measure every cut and clip frame by frame, and compare the numbers with the device's saved baseline. Run the quick set after any change to the library, all of them before a release and on any new device. Save a baseline (`--save-baseline`) on a device that has none, once a run on a known good commit passes. Baselines stay on this computer and are never committed. When a device passes everything for the first time, offer to publish its page (`--publish`, written to `docs/devices/`) and link it from the README's "Tested on" row; don't publish unasked.
 
+The on-device tests in `library/src/androidTest` (`docs/device-tests.md`) are a two-minute pass or fail on whether clips start, end and survive a rebuild, with no numbers.
 
 | Test | Time | Answers | Command |
 | --- | --- | --- | --- |
+| Scenarios, quick | 4 min | Do seamless cuts, images and pages between videos, a reused decoder and 4K still work, and as well as before? | `devicetest/run.py --quick` |
+| Scenarios | 40 min | The same for every mode, recovery from the background, recreation and low memory, with frame-level numbers against the baseline | `devicetest/run.py` |
 | Quick | 6 min | Does the library play on this device at all, on textures and on surfaces? | `samples/check/check.sh quick` |
 | Normal | 30 min | Does every mode work: sound, a cut a second, two layers, a decoder limit, layout changes? | `samples/check/check.sh normal` |
 | Soak | 8 to 24 h | Does it hold up: leaks, restarts, kills, errors that only show after hours? | `samples/soak/soak.sh 8` |
 | Sync | 2 min a run | How far apart are two devices playing one playlist in step? | `samples/check/sync.sh <leader> <follower>` |
 | Recording | 30 s | What does a cut look like, frame by frame? | `samples/check/record.sh` |
 
-Run quick after a change to the video engine or on a device nobody has tried. Run normal before a release and before adding a device to the README. Run a soak on the mode the device will ship with, after normal passes. Sync and the recording are for their own questions and are never part of a routine check.
+The `check.sh` tiers came before the scenarios and measure from the log, cut by cut. Run its quick tier after a change to the video engine or on a device nobody has tried. Run normal before a release and before adding a device to the README. Run a soak on the mode the device will ship with, after normal passes. Sync and the recording are for their own questions and are never part of a routine check.
 
 Long runs go in the background (`run_in_background`); don't poll them. The check prints one line as each scenario starts.
 
