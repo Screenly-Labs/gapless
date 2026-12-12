@@ -55,8 +55,9 @@ The scenarios also run as ordinary instrumented tests (`./gradlew :devicetest:co
 | `uhd_texture`, `uhd_surface` | 4K H.264 and HEVC | |
 | `uhd_unsized_texture` | the same, with the assets not giving the clips' size | |
 | `uhd_mixed_texture` | 1080p and 4K in turn | |
+| `uhd_shapes_texture`, `uhd_shapes_surface` | 4K in other shapes (4096x2160, 2160x3840 portrait, 3840x1600) between 1080p clips and back to back. Each has to show, or be refused cleanly where its decoder doesn't declare it, and the clips after it play | |
 | `beyond_caps_texture` | an 8K clip no decoder declares it can play, which must be refused | |
-| `beyond_caps_tried_texture` | the same with `playBeyondDecoderCapabilities`, which tries it | |
+| `beyond_caps_tried_texture` | the same with `playBeyondDecoderCapabilities`, which tries it. Runs only with `--risky`: a decoder pushed past what it declares can stay broken until a reboot, and spoil every scenario after it. Run it on its own: `run.py --risky --only beyond_caps_tried_texture` | |
 
 ### Layers and layouts
 

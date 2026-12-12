@@ -1,7 +1,9 @@
 package io.screenly.labs.gapless.devicetest
 
 import android.media.MediaCodecList
+import android.media.MediaCodecInfo
 import android.media.MediaExtractor
+import android.os.Build
 import android.media.MediaFormat
 import androidx.test.platform.app.InstrumentationRegistry
 import io.screenly.labs.gapless.GaplessAsset
@@ -37,6 +39,9 @@ object Media {
         "av1_1080p30" to video("av1_1080p30.mp4", "video/mp4", 1920, 1080, 30),
         "h264_2160p30" to video("h264_2160p30.mp4", "video/mp4", 3840, 2160, 30),
         "hevc_2160p30" to video("hevc_2160p30_10bit.mp4", "video/mp4", 3840, 2160, 30),
+        "hevc_4096x2160" to video("hevc_4096x2160p30.mp4", "video/mp4", 4096, 2160, 30),
+        "hevc_2160x3840" to video("hevc_2160x3840p30_portrait.mp4", "video/mp4", 2160, 3840, 30),
+        "hevc_3840x1600" to video("hevc_3840x1600p30_ultrawide.mp4", "video/mp4", 3840, 1600, 30),
         "short_a" to video("short_a_1s.mp4", "video/mp4", 1920, 1080, 30, 1_000),
         "short_b" to video("short_b_1s.mp4", "video/mp4", 1920, 1080, 30, 1_000),
         "image_jpg" to Sample("image_1920x1080_jpg.jpg", GaplessAsset.Kind.Image, "image/jpeg", 1920, 1080, durationMs = 3_000),
@@ -65,8 +70,8 @@ object Media {
         "broken_truncated" to video("broken_truncated_mp4.mp4", "video/mp4", 1920, 1080, 30),
         "broken_missing" to video("broken_missing_mp4.mp4", "video/mp4", 1920, 1080, 30),
         // Sound and no video, given as a video.
-        "audio_only_m4a" to video("broken_audio_only_m4a.m4a", "audio/mp4", 1920, 1080, 30, 5_000),
-        "audio_only_mp3" to video("broken_audio_only_mp3.mp3", "audio/mpeg", 1920, 1080, 30, 5_000),
+        "audio_only_m4a" to video("broken_audio_only_m4a.m4a", "video/mp4", 1920, 1080, 30, 5_000),
+        "audio_only_mp3" to video("broken_audio_only_mp3.mp3", "video/mp4", 1920, 1080, 30, 5_000),
         // Above what any decoder declares it can play.
         "broken_8k" to video("broken_hevc_4320p.mp4", "video/mp4", 7680, 4320, 30),
     )
@@ -118,6 +123,65 @@ object Media {
      * track is asked about, so its profile and level count as well as its size and rate: a decoder
      * can take 4K at 30 fps and still refuse the file's level, which ExoPlayer then refuses too.
      */
+    /**
+     * An H.264 track's profile and level, as MediaCodecInfo.CodecProfileLevel constants, read from
+     * its SPS: older extractors (Android 11) leave KEY_PROFILE and KEY_LEVEL out.
+     */
+    private fun avcProfileLevel(track: MediaFormat): Pair<Int, Int>? {
+        if (track.getString(MediaFormat.KEY_MIME) != "video/avc") return null
+        val sps = track.getByteBuffer("csd-0")?.duplicate() ?: return null
+        val bytes = ByteArray(sps.remaining()).also { sps.get(it) }
+        // Skip the start code to the SPS header (type 7), then profile_idc, constraints, level_idc.
+        val at = (0 until bytes.size - 3).firstOrNull { (bytes[it].toInt() and 0x1f) == 7 && (it == 0 || bytes[it - 1].toInt() == 1) }
+            ?: return null
+        val profileIdc = bytes[at + 1].toInt() and 0xff
+        val levelIdc = bytes[at + 3].toInt() and 0xff
+        val profile = when (profileIdc) {
+            66 -> MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline
+            77 -> MediaCodecInfo.CodecProfileLevel.AVCProfileMain
+            88 -> MediaCodecInfo.CodecProfileLevel.AVCProfileExtended
+            100 -> MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
+            110 -> MediaCodecInfo.CodecProfileLevel.AVCProfileHigh10
+            122 -> MediaCodecInfo.CodecProfileLevel.AVCProfileHigh422
+            244 -> MediaCodecInfo.CodecProfileLevel.AVCProfileHigh444
+            else -> return null
+        }
+        val level = when (levelIdc) {
+            10 -> MediaCodecInfo.CodecProfileLevel.AVCLevel1
+            11 -> MediaCodecInfo.CodecProfileLevel.AVCLevel11
+            12 -> MediaCodecInfo.CodecProfileLevel.AVCLevel12
+            13 -> MediaCodecInfo.CodecProfileLevel.AVCLevel13
+            20 -> MediaCodecInfo.CodecProfileLevel.AVCLevel2
+            21 -> MediaCodecInfo.CodecProfileLevel.AVCLevel21
+            22 -> MediaCodecInfo.CodecProfileLevel.AVCLevel22
+            30 -> MediaCodecInfo.CodecProfileLevel.AVCLevel3
+            31 -> MediaCodecInfo.CodecProfileLevel.AVCLevel31
+            32 -> MediaCodecInfo.CodecProfileLevel.AVCLevel32
+            40 -> MediaCodecInfo.CodecProfileLevel.AVCLevel4
+            41 -> MediaCodecInfo.CodecProfileLevel.AVCLevel41
+            42 -> MediaCodecInfo.CodecProfileLevel.AVCLevel42
+            50 -> MediaCodecInfo.CodecProfileLevel.AVCLevel5
+            51 -> MediaCodecInfo.CodecProfileLevel.AVCLevel51
+            52 -> MediaCodecInfo.CodecProfileLevel.AVCLevel52
+            else -> return null
+        }
+        return profile to level
+    }
+
+    /**
+     * Whether the decoder's declared performance points, if it has any, cover the size at the rate:
+     * ExoPlayer refuses a video they don't, even when its size and rate are declared. A Xiaomi TV
+     * Stick 4K declares 3840x2160 for H.264 but no point above 1080p.
+     */
+    private fun covered(video: MediaCodecInfo.VideoCapabilities, width: Int, height: Int, fps: Int): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
+        val points = video.supportedPerformancePoints
+        if (points.isNullOrEmpty()) return true
+        val wanted = MediaCodecInfo.VideoCapabilities.PerformancePoint(width, height, fps)
+        val rotated = MediaCodecInfo.VideoCapabilities.PerformancePoint(height, width, fps)
+        return points.any { it.covers(wanted) || it.covers(rotated) }
+    }
+
     fun canDecode(name: String): Boolean {
         val s = sample(name)
         val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
@@ -133,19 +197,34 @@ object Media {
                 extractor.release()
             }
         }.getOrNull()
-        if (track != null) return codecs.findDecoderForFormat(track) != null
         // The file couldn't be read (compressed in the APK): fall back to its size and rate.
-        val type = when {
+        val type = track?.getString(MediaFormat.KEY_MIME) ?: when {
             name.startsWith("hevc") -> "video/hevc"
             name.startsWith("vp9") -> "video/x-vnd.on2.vp9"
             name.startsWith("av1") -> "video/av01"
             else -> "video/avc"
         }
-        return codecs.codecInfos.any { info ->
-            !info.isEncoder && info.supportedTypes.any { it.equals(type, ignoreCase = true) } &&
+        val width = track?.getInteger(MediaFormat.KEY_WIDTH) ?: s.width
+        val height = track?.getInteger(MediaFormat.KEY_HEIGHT) ?: s.height
+        val fromSps = track?.let(::avcProfileLevel)
+        val profile = track?.takeIf { it.containsKey(MediaFormat.KEY_PROFILE) }?.getInteger(MediaFormat.KEY_PROFILE) ?: fromSps?.first
+        val level = track?.takeIf { it.containsKey(MediaFormat.KEY_LEVEL) }?.getInteger(MediaFormat.KEY_LEVEL) ?: fromSps?.second
+        // The same test the player makes, on the decoder it would use: the first for the type, with
+        // no fallback to the others. Size and rate, and the file's profile at its level in that
+        // decoder's declared list. MediaCodecList.findDecoderForFormat accepts any decoder, so a
+        // software one that declares 4K passes files the hardware one refuses.
+        val first = codecs.codecInfos.firstOrNull { info ->
+            !info.isEncoder && info.supportedTypes.any { it.equals(type, ignoreCase = true) }
+        } ?: return false
+        return first.let { info ->
                 runCatching {
-                    info.getCapabilitiesForType(type).videoCapabilities
-                        ?.areSizeAndRateSupported(s.width, s.height, s.fps.toDouble()) == true
+                    val caps = info.getCapabilitiesForType(type)
+                    val video = caps.videoCapabilities ?: return@runCatching false
+                    val sized = video.areSizeAndRateSupported(width, height, s.fps.toDouble()) ||
+                        video.areSizeAndRateSupported(height, width, s.fps.toDouble())
+                    sized && covered(video, width, height, s.fps) &&
+                        (profile == null || level == null || caps.profileLevels.isEmpty() ||
+                            caps.profileLevels.any { it.profile == profile && it.level >= level })
                 }.getOrDefault(false)
         }
     }

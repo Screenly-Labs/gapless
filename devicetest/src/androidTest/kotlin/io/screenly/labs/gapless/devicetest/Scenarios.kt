@@ -2,6 +2,7 @@ package io.screenly.labs.gapless.devicetest
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.fail
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -102,6 +103,10 @@ class Scenarios {
     @Quick
     @Test fun uhd_mixed_texture() = check("uhd_mixed_texture")
 
+    @Test fun uhd_shapes_texture() = check("uhd_shapes_texture")
+
+    @Test fun uhd_shapes_surface() = check("uhd_shapes_surface")
+
     @Test fun beyond_caps_texture() = check("beyond_caps_texture")
 
     @Test fun beyond_caps_tried_texture() = check("beyond_caps_tried_texture")
@@ -137,6 +142,10 @@ class Scenarios {
     private fun check(name: String) {
         val scenario = Scenario.all.getValue(name)
         Results.clear(name)
+        assumeTrue(
+            "can leave the decoders broken until a reboot: run it on its own with --risky",
+            !scenario.risky || InstrumentationRegistry.getArguments().getString("risky") == "true",
+        )
         val missing = scenario.needs.filterNot(Media::canDecode)
         assumeTrue("no decoder declares it can play $missing", missing.isEmpty())
 

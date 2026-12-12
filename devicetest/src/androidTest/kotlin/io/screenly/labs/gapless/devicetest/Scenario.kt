@@ -49,6 +49,12 @@ data class Scenario(
      * it passes while it fails, and fails once it passes, so the mark gets taken off.
      */
     val knownIssue: Int? = null,
+    /**
+     * Whether the scenario can leave the device's decoders broken until a reboot, as pushing one
+     * past what it declares can. It runs only when asked for (run.py --risky), and spoils any
+     * scenario after it.
+     */
+    val risky: Boolean = false,
 ) {
     sealed class Action {
         /** Changes the player's video config: in place, or by rebuilding the players. */
@@ -95,6 +101,31 @@ data class Scenario(
 
         /** 1080p and 4K in turn: cuts between sizes stay seamless, 4K to 4K is held to one large decoder. */
         private fun uhdMixed() = playlist("h264_1080p30", "hevc_2160p30", "h264_1080p30", "h264_2160p30", "hevc_2160p30", "h264_1080p30")
+
+        /**
+         * 4K in shapes other than 3840x2160, between 1080p clips and back to back: cinema 4K,
+         * portrait and ultrawide.
+         */
+        private fun uhdShapes() = playlist(
+            "h264_1080p30", "hevc_4096x2160", "h264_1080p30", "hevc_2160x3840", "h264_1080p30", "hevc_3840x1600",
+            "hevc_2160p30", "hevc_2160x3840", "hevc_4096x2160", "h264_1080p30",
+        )
+
+        private val shapes = setOf("hevc_4096x2160", "hevc_2160x3840", "hevc_3840x1600")
+
+        /**
+         * A 4K shape may be beyond what the device's decoder declares, and then it has to be refused;
+         * otherwise it has to show. Either way the clips after it play.
+         */
+        private val shapesPlayOrAreRefused: (Analysis) -> List<String> = { a ->
+            shapes.flatMap { name ->
+                a.playsOf(name).mapNotNull { id ->
+                    val refused = a.errorsFor(name).isNotEmpty()
+                    val shown = (a.clips.firstOrNull { it.assetId == id }?.shown ?: 0) > 0
+                    if (refused || shown) null else "$id neither showed nor was refused"
+                }
+            }
+        }
 
         private fun broken() = playlist("h264_1080p30", "broken_garbage", "h264_1080p30", "broken_truncated", "image_jpg", "broken_missing", "h264_1080p30")
 
@@ -285,11 +316,14 @@ data class Scenario(
             Scenario("uhd_surface", surface, listOf(uhd()), needs = setOf("hevc_2160p30", "h264_2160p30")),
             Scenario("uhd_unsized_texture", texture, listOf(uhd(sized = false)), needs = setOf("hevc_2160p30", "h264_2160p30")),
             Scenario("uhd_mixed_texture", texture, listOf(uhdMixed()), needs = setOf("hevc_2160p30", "h264_2160p30")),
+            Scenario("uhd_shapes_texture", texture, listOf(uhdShapes()), failing = shapes, needs = setOf("hevc_2160p30"), check = shapesPlayOrAreRefused),
+            Scenario("uhd_shapes_surface", surface, listOf(uhdShapes()), failing = shapes, needs = setOf("hevc_2160p30"), check = shapesPlayOrAreRefused),
             // A clip no decoder declares it can play: refused at once, or tried when asked to be.
             Scenario("beyond_caps_texture", texture, listOf(playlist("h264_1080p30", "broken_8k", "h264_1080p30", "h264_1080p30")), failing = setOf("broken_8k")),
             Scenario(
                 "beyond_caps_tried_texture", texture.copy(playBeyondDecoderCapabilities = true),
                 listOf(playlist("h264_1080p30", "broken_8k", "h264_1080p30", "h264_1080p30")), failing = setOf("broken_8k"),
+                risky = true,
             ),
             // Settings changed while playing: one applied in place, then one that rebuilds the players.
             Scenario("config_change_texture", texture, listOf(same()), actions = configChanges(texture)),
@@ -332,7 +366,9 @@ data class Scenario(
             Scenario("broken_texture", texture, listOf(broken()), failing = setOf("broken_garbage", "broken_truncated", "broken_missing")),
             Scenario(
                 "broken_pages_texture", texture,
-                listOf(playlist("page_timer", "page_crash", "page_timer", "page_hung", "page_timer", "h264_1080p30")),
+                // An image before the crashing page: every page in the app shares one renderer, so a
+                // page on screen while the next one crashes it is lost too, and reported.
+                listOf(playlist("image_jpg", "page_crash", "page_timer", "page_hung", "page_timer", "h264_1080p30")),
                 failing = setOf("page_crash", "page_hung"),
             ),
         ).associateBy { it.name }

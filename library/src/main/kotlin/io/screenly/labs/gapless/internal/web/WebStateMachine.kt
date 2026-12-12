@@ -63,6 +63,9 @@ internal class WebStateMachine(
         // Kept short so the paint timeout and this check end before the controller's default
         // readyTimeoutMs of 10 seconds, which would report the hung page as started.
         private const val SCRIPT_TIMEOUT_MS = 3_000L
+
+        /** How long a killed renderer gets to report its death before it is replaced anyway. */
+        private const val RENDERER_DEATH_TIMEOUT_MS = 2_000L
         internal const val RENDERER_HUNG = "WebView renderer stopped responding"
 
         /** Runs a trivial script in [view]'s page; false when the renderer doesn't answer in time. */
@@ -78,6 +81,10 @@ internal class WebStateMachine(
     }
 
     private val views = arrayOfNulls<WebView>(2)
+
+    /** Views of a renderer [onPaintTimeout] killed, whose death hasn't been reported yet. */
+    private val dying = mutableSetOf<WebView>()
+    private var rendererDied: CompletableDeferred<Unit>? = null
 
     /** The URL each slot was last asked to load, or null while it shows the blank page. */
     private val loadedUrls = arrayOfNulls<String>(2)
@@ -549,6 +556,11 @@ internal class WebStateMachine(
      * report the loss against whatever asset that slot was showing or loading.
      */
     private fun onRendererGone(view: WebView) {
+        // A view of a renderer this machine killed: it is replaced once the renderer is gone.
+        if (dying.remove(view)) {
+            if (dying.isEmpty()) rendererDied?.complete(Unit)
+            return
+        }
         val slot = slotOf(view)
         if (slot < 0) return
         val hadPage = loadedUrls[slot] != null
@@ -614,8 +626,18 @@ internal class WebStateMachine(
         // Checked again: the renderer may have died and been replaced while the script was pending.
         if (views[slot] !== view) return false
         Log.e(TAG, "$RENDERER_HUNG; restarting it")
-        // Both slots share one renderer. Kill it, or the new WebViews could attach to it again.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) view.webViewRenderProcess?.terminate()
+        // Both slots share one renderer. Kill it, or the new WebViews could attach to it again, and
+        // wait for it to go: views made while it is still dying join it and die with it, taking the
+        // next page down. On a TCL TV that next page was reported lost every time.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && view.webViewRenderProcess?.terminate() == true) {
+            val died = CompletableDeferred<Unit>()
+            rendererDied = died
+            dying.clear()
+            views.filterNotNullTo(dying)
+            withTimeoutOrNull(RENDERER_DEATH_TIMEOUT_MS) { died.await() }
+            dying.clear()
+            rendererDied = null
+        }
         commitDeferred?.cancel()
         for (s in views.indices) replaceView(s)
         publishViews()
