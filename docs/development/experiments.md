@@ -65,7 +65,7 @@ Each setting was turned on by itself, through a throwaway switch, on `high_fps_t
 | Tunneling (`setTunnelingEnabled`, SurfaceView with sound) | Broke playback on all three: clips never reported starting, and the Xiaomi's audio decoder failed. The engine's frame tracking and two players don't fit tunneled playback. |
 | Dynamic scheduling (`experimentalSetDynamicSchedulingEnabled`) | No difference beyond run-to-run noise. |
 | Dropping late decoder input (`experimentalSetLateThresholdToDropDecoderInputUs`, 30 ms) | No difference beyond noise. |
-| Handing frames to the display earlier (`setVideoRendererEarlySchedulingThresholdUs`) | Fixes 60 fps on SurfaceView on both sticks. See [early scheduling](#how-early-frames-go-to-the-display-december-2026) below. |
+| Handing frames to the display earlier (`setVideoRendererEarlySchedulingThresholdUs`) | Kept for SurfaceView. Fixes 60 fps on both sticks. See [early scheduling](#how-early-frames-go-to-the-display-december-2026) below. |
 
 ### How early frames go to the display (December 2026)
 
@@ -97,7 +97,7 @@ At 75 ms, TextureView lost a third of its frames and stuttered 15 to 25 times as
 | An hour's soak on the Fire stick, SurfaceView, the `soak` playlist | 749 assets started, no crashes, ANRs, player restarts, errors on working assets, hard cuts, lost decoders or stalls. 358 video cuts: median 4 ms, 95th percentile 40 ms, worst 213 ms. Player memory flat (trend -3 MB an hour), CPU 24% of one core. |
 | Synced scenarios on one device | Looked broken at 100 ms (a clip "never on screen" in 7 of 9 runs, against 2 of 9 at 50 ms), but the picture was right: `Started` and `Ended` came at the same moments. The diagnostics label a frame with the clip its slot holds when Media3 schedules the frame, which is up to the threshold before it's shown, so frames got credited to the next clip. A measuring bug to fix before these scenarios can judge the threshold. |
 
-100 ms costs nothing measured on either view, but the gain is all on SurfaceView, and on TextureView a value that isn't a whole number of refreshes is a trap. The plan is 100 ms rounded to whole refreshes of the current display mode on SurfaceView, and Media3's default on TextureView.
+100 ms costs nothing measured on either view, but the gain is all on SurfaceView, and on TextureView a value that isn't a whole number of refreshes is a trap. Kept: 100 ms rounded up to whole refreshes of the display mode on SurfaceView, and Media3's default on TextureView. With it, `high_fps_surface` passes on all three devices: 93% of frames shown on the Fire stick, 94% on the Xiaomi, 100% on the TCL.
 
 ### Renderer prewarming (December 2026, Media3 1.11.1)
 
