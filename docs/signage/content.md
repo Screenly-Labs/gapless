@@ -19,16 +19,39 @@ What to watch for:
 - **Above 4K** plays only where the device declares it, and two decoders that size at once are beyond nearly all of them.
 - **Sound-only files** (an MP3 given as a video) play over the asset's background colour. If that isn't what you meant, filter them out.
 
-### Encoding a playlist alike
+### Encode every clip alike
 
-With `reuseDecoder = true`, a clip encoded exactly like the one on screen plays on the same decoder, which saves frames at the cut on slow TVs. To get that, encode every clip with the same codec, profile, size and frame rate, and the same audio codec, sample rate and channels. One way, with ffmpeg:
+This is the best thing you can do for cut quality. Encode every video in a playlist with the same codec, profile, size and frame rate, and the same audio codec, sample rate and channels. Then turn on `reuseDecoder`.
+
+With `reuseDecoder = true`, a clip encoded exactly like the one on screen is queued behind it on the same decoder. No second decoder starts, and the next clip follows the last frame of the one before with nothing in between. A clip encoded differently is staged on a second decoder as usual, so the setting is safe with a mixed playlist; it just doesn't help there.
+
+How much it helps depends on the device:
+
+- **A device that can run two decoders** cuts seamlessly between mixed formats anyway. Encoding alike still helps a little: the outgoing clip's last frame no longer holds past its time, and fewer of the new clip's first frames go missing.
+- **A device that needs hard cuts** gains the most. Normally each cut holds the last frame for about a quarter of a second while the next decoder opens. With clips encoded alike and `reuseDecoder`, there is no new decoder to open, and the cut is as clean as on the best device.
+
+Measured on TextureView, six cuts each, on 2026-12-12:
+
+| Device | Mixed formats, two decoders | Alike, two decoders | Alike, `reuseDecoder` | Hard cuts | Hard cuts with `reuseDecoder`, alike |
+| --- | --- | --- | --- | --- | --- |
+| TCL Android TV (MediaTek T56) | 50 ms, 8 | 50 ms, 2 | 0 ms, 1 | 317 ms, 2 | 0 ms, 1 |
+| Xiaomi TV Stick 4K | 50 ms, 5 | 33 ms, 1 | 0 ms, 0 | 284 ms, 1 | 0 ms, 0 |
+| Fire TV Stick 4K | 50 ms, 7 | 50 ms, 1 | 0 ms, 2 | 317 ms, 2 | not measured |
+
+The first number is how long the outgoing clip's last frame stayed up beyond its own duration (95th percentile); the second is the most frames of the new clip that never showed in its first half second, at any cut.
+
+Streams (HLS, DASH, RTSP), clips with other request headers, a change between sound and muted, and clips played by a trigger long before the current one ends don't queue; see the README's [Reusing one decoder](../../README.md#reusing-one-decoder).
+
+One way to encode alike, with ffmpeg:
 
 ```bash
 ffmpeg -i in.mov -c:v libx264 -profile:v high -pix_fmt yuv420p -vf scale=1920:1080 -r 30 -g 30 \
   -c:a aac -ar 48000 -ac 2 -movflags +faststart out.mp4
 ```
 
-`-movflags +faststart` puts the index at the front, so a file played over HTTP can start before it has downloaded.
+`-movflags +faststart` puts the index at the front, so a file played over HTTP can start before it has downloaded. `-g 30` puts a keyframe every second, which keeps seeks cheap.
+
+Transcode at upload, in your content pipeline, rather than hoping users export alike: a player that receives a file it didn't make can't fix it.
 
 ## Images
 

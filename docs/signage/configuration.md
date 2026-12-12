@@ -39,7 +39,7 @@ A seamless cut needs two decoders at once: the one playing, and the one with the
 
 Without being told, the library switches a layer to hard cuts when its second decoder won't open or draws nothing, and reports it with a `Recovered`. It doesn't switch for subtler faults, such as the clip on screen losing its decoder to the staged one. It reports those, and turning on `hardCuts` is the app's decision. See [events](events.md#a-device-that-keeps-recovering).
 
-`reuseDecoder` pays off when every clip in a playlist has the same codec, profile, size, frame rate and audio format. It saved frames at cuts on the TCL TV and the Xiaomi stick. For a screen where most cuts come from a trigger rather than the end of a clip, the default cuts sooner.
+`reuseDecoder` pays off when every clip in a playlist has the same codec, profile, size, frame rate and audio format; see [encode every clip alike](content.md#encode-every-clip-alike). On a device that needs `hardCuts` it turns each quarter-second freeze into a clean cut, as long as the clips are encoded alike. For a screen where most cuts come from a trigger rather than the end of a clip, the default cuts sooner.
 
 ## Several layers of video
 
@@ -61,8 +61,8 @@ Each layer needs two decoders for seamless cuts. A device with two hardware deco
 | --- | --- |
 | A stick or box with four or more decoders (Fire TV Stick 4K, Xiaomi TV Stick 4K) | defaults, two layers of video included |
 | A TV with two decoders | defaults for one layer; `maxVideoDecoders = 2` with two layers of video |
-| A device whose `Recovered` events show decoder faults | `hardCuts = true`, remembered for that device |
-| A playlist encoded alike | add `reuseDecoder = true` |
+| A device whose `Recovered` events show decoder faults | `hardCuts = true`, remembered for that device, and `reuseDecoder = true` with content encoded alike |
+| Any device, with content you encode yourself | encode it alike and add `reuseDecoder = true` |
 | Video beside animated pages | `surfaceView = true` |
 | Unknown | defaults, run the [device scenarios](../device-scenarios.md), then adjust |
 
