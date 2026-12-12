@@ -65,7 +65,40 @@ Each setting was turned on by itself, through a throwaway switch, on `high_fps_t
 | Tunneling (`setTunnelingEnabled`, SurfaceView with sound) | Broke playback on all three: clips never reported starting, and the Xiaomi's audio decoder failed. The engine's frame tracking and two players don't fit tunneled playback. |
 | Dynamic scheduling (`experimentalSetDynamicSchedulingEnabled`) | No difference beyond run-to-run noise. |
 | Dropping late decoder input (`experimentalSetLateThresholdToDropDecoderInputUs`, 30 ms) | No difference beyond noise. |
-| Handing frames to the display earlier (`setVideoRendererEarlySchedulingThresholdUs`, 100 ms instead of 50) | SurfaceView at 60 fps on the Fire stick and the Xiaomi from 19 to 25% of frames shown to over 90%, stutters from about 100 to under 10. No change on TextureView or the TCL. Being confirmed with a sweep before it goes in. |
+| Handing frames to the display earlier (`setVideoRendererEarlySchedulingThresholdUs`) | Fixes 60 fps on SurfaceView on both sticks. See [early scheduling](#how-early-frames-go-to-the-display) below. |
+
+### How early frames go to the display (December 2026, open)
+
+Media3 hands each decoded frame to the display up to 50 ms before it's due (`MediaCodecVideoRenderer.DEFAULT_EARLY_SCHEDULING_THRESHOLD_US`). On SurfaceView, the Fire stick and the Xiaomi showed only about a fifth of the frames of 60 fps HEVC and VP9 at that default, which is what `high_fps_surface` fails on.
+
+The sweep, on `high_fps_surface`, `high_fps_texture` and `mixed_texture`: share of frames shown over the whole run (worst clip in brackets), and stutters.
+
+| Threshold | Fire, SurfaceView | Xiaomi, SurfaceView | Fire, TextureView | Xiaomi, TextureView | TCL, TextureView |
+| --- | --- | --- | --- | --- | --- |
+| 50 ms (default) | 65% (18%), 117 | 77% (22%), 69 | 95%, 44 | 97%, 20 | 95%, 33 |
+| 75 ms | 88% (78%), 19 | 95% (89%), 9 | 64%, 598 | 64%, 565 | 60%, 529 |
+| 100 ms | 93% (82%), 7 | 93% (85%), 14 | 95%, 36 | 96%, 23 | 94%, 44 |
+| 150 ms | 94% (89%), 3 | 92% (79%), 18 | 94%, 39 | 95%, 23 | 91%, 59 |
+| 200 ms | 94% (90%), 2 | 95% (90%), 13 | 94%, 31 | 94%, 30 | 91%, 45 |
+
+The TCL's SurfaceView showed every frame at every threshold. Cut timing in `mixed_texture` didn't move: the worst cut was about 15 ms late at every value.
+
+#### The 75 ms trap
+
+At 75 ms, TextureView lost a third of its frames and stuttered 15 to 25 times as often, on all three devices, while 50, 100, 150 and 200 ms were all fine. The likely reason, not yet proven: a frame changes only at a refresh, and 75 ms is 4.5 refreshes at 60 Hz, so frames land on one refresh or the next and a TextureView, which shows only the newest frame at each draw, drops one and holds the other. 50, 100, 150 and 200 ms are whole numbers of refreshes. If that's right, the bad values move with the display mode: at 25 Hz, 100 ms is 2.5 refreshes. Never pick a value that isn't a whole number of refreshes, and don't hand the value to apps.
+
+#### What else 100 ms changes
+
+| Check | Result |
+| --- | --- |
+| SurfaceView cuts with the same and mixed formats, one-second clips, hard cuts on both views, one decoder on SurfaceView, triggered cuts, sound | No change on any of the three devices. |
+| Sync between the two TCL TVs, 120 s, SurfaceView | Pictures apart at cuts: median 8 ms, worst 24 at 50 ms; median 14, worst 22 at 100 ms. During clips 11 / 27 against 10 / 26. No difference. |
+| Same, TextureView | At cuts: median 1, worst 8 at 50 ms; median 6, worst 45 at 100 ms. During clips 3 / 10 against 7 / 44. Possibly worse, on only 7 and 8 cuts in common: needs a longer run. |
+| Synced scenarios on one device | Looked broken at 100 ms (a clip "never on screen" in 7 of 9 runs, against 2 of 9 at 50 ms), but the picture was right: `Started` and `Ended` came at the same moments. The diagnostics label a frame with the clip its slot holds when Media3 schedules the frame, which is up to the threshold before it's shown, so frames got credited to the next clip. A measuring bug to fix before these scenarios can judge the threshold. |
+
+Still to run: an hour's soak on the Fire stick on SurfaceView at 100 ms, a longer TextureView sync run, and 67 and 83 ms against 75 ms to test the refresh explanation.
+
+Leaning towards 100 ms on SurfaceView only, where all of the gain is, and Media3's default on TextureView, which avoids both the TextureView sync question and the trap.
 
 ### Renderer prewarming (December 2026, Media3 1.11.1)
 
