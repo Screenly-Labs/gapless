@@ -65,7 +65,7 @@ Each setting was turned on by itself, through a throwaway switch, on `high_fps_t
 | Tunneling (`setTunnelingEnabled`, SurfaceView with sound) | Broke playback on all three: clips never reported starting, and the Xiaomi's audio decoder failed. The engine's frame tracking and two players don't fit tunneled playback. |
 | Dynamic scheduling (`experimentalSetDynamicSchedulingEnabled`) | No difference beyond run-to-run noise. |
 | Dropping late decoder input (`experimentalSetLateThresholdToDropDecoderInputUs`, 30 ms) | No difference beyond noise. |
-| Handing frames to the display earlier (`setVideoRendererEarlySchedulingThresholdUs`) | Fixes 60 fps on SurfaceView on both sticks. See [early scheduling](#how-early-frames-go-to-the-display) below. |
+| Handing frames to the display earlier (`setVideoRendererEarlySchedulingThresholdUs`) | Fixes 60 fps on SurfaceView on both sticks. See [early scheduling](#how-early-frames-go-to-the-display-december-2026-open) below. |
 
 ### How early frames go to the display (December 2026, open)
 
