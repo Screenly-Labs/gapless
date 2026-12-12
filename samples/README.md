@@ -230,7 +230,7 @@ A scenario fails on a crash, an ANR, the app killed or restarted, an error on a 
 samples/check/record.sh 30
 ```
 
-That records the screen for 30 seconds and writes a strip of twelve frames around each cut (it needs `ffmpeg`). Recording loads the device, and one short of memory may kill the app while it runs.
+That records the screen for 30 seconds, writes a strip of twelve frames around each cut and lists any green or black frames (it needs `ffmpeg`). Recording loads the device, and one short of memory may kill the app while it runs.
 
 For two devices playing in step, `check/sync.sh` starts both, collects their logs and runs `sync/compare.py`, the second layer included:
 

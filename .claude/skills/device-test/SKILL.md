@@ -113,7 +113,7 @@ Clips with sound start 150 to 365 ms late and catch up at 5% speed at most, so t
 samples/check/record.sh 30
 ```
 
-Records the screen of an app that is already playing and writes one strip of twelve frames per cut. Read the strips with the Read tool and look for a black frame, the previous clip's frame at the new clip's size, or a frame filling the whole layer when the clip shouldn't.
+Records the screen of an app that is already playing and writes one strip of twelve frames per cut. Read the strips with the Read tool and look for a black frame, the previous clip's frame at the new clip's size, or a frame filling the whole layer when the clip shouldn't. It then scans every frame for green or black and lists the times of any it finds; a decoder can show a frame of bright green at a cut on some chips. Scene detection misses cuts between clips that look alike, but the scan covers every frame. To check hard cuts, launch with `--ei decoders 1`.
 
 Launch the app in the mode under test first, with `--ez clock true` so each frame shows the time.
 
