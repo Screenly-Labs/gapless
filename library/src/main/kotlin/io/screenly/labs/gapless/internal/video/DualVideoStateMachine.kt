@@ -1319,15 +1319,18 @@ internal class DualVideoStateMachine(
                         initializedTimestampMs: Long,
                         initializationDurationMs: Long,
                     ) {
-                        if (players[slot] !== this@apply) return
+                        // Reported for a replaced player too: its decoder is as real as any.
                         diagnostics?.decoder(decoderName, opened = true, initializationDurationMs)
+                        if (players[slot] !== this@apply) return
                         decoderOpenedAt[slot] = SystemClock.elapsedRealtime()
                         if (surfaces.shared) surfaces.onDecoderInitialized(slot, decoderName)
                     }
 
                     override fun onVideoDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
-                        if (players[slot] !== this@apply) return
+                        // A player replaced after an error releases its decoder after the new one
+                        // took the slot; that release still has to be reported.
                         diagnostics?.decoder(decoderName, opened = false, 0L)
+                        if (players[slot] !== this@apply) return
                         decoderOpenedAt[slot] = 0L
                         if (surfaces.shared) surfaces.onDecoderReleased(slot)
                     }
