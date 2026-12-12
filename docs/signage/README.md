@@ -8,6 +8,7 @@ These pages are for people, and AI agents, building a digital signage player on 
 - [Reacting to events](events.md): what each event means for a player, and recipes for the decisions the library leaves to you.
 - [Running on a device](devices.md): keeping a player alive on an unattended screen: processes, memory, sleep, displays and the device's own quirks.
 - [Known traps](traps.md): things that look like library bugs and aren't, or that only show up on some devices.
+- [Reporting a problem](reporting-issues.md): what to send with an issue, and a script that gathers a device's details and logs.
 
 [Tested devices](../devices/README.md) has what works on each device we've checked. [Device scenarios](../device-scenarios.md) explains how to check a new one.
 

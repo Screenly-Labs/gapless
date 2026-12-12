@@ -14,6 +14,8 @@ Read [docs/development](docs/development/README.md): the principles that decide 
 
 The rule that matters most: the library is infrastructure for signage players, not a player. It plays what it's asked to and reports what happened through `GaplessEvent`. Choices that depend on the content, the customer or the device fleet belong in the app. A new automatic decision in the library is usually better as an event or option the app acts on.
 
+When looking into a problem on a device, start from `samples/check/device-report.sh` (see [reporting a problem](docs/signage/reporting-issues.md)): it has the device's decoders, memory, display and logs in one place.
+
 Before committing:
 
 - `./gradlew :library:testDebugUnitTest`

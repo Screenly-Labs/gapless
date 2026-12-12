@@ -1,0 +1,58 @@
+name: Playback problem
+description: Something plays wrong, late, or not at all on a device
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Most playback problems depend on the device. [Reporting a problem](https://github.com/Screenly-Labs/gapless/blob/master/docs/signage/reporting-issues.md) explains what to send and how to gather it with `samples/check/device-report.sh`.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and when (to the minute if you can), and what you expected.
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      description: Maker, model and Android version, for example "Xiaomi TV Stick 4K, Android 11".
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Library version
+      description: And whether it started after an upgrade.
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Config and layout
+      description: Your GaplessVideoConfig and GaplessWebConfig, and what each layer plays.
+      render: kotlin
+  - type: textarea
+    id: assets
+    attributes:
+      label: Assets
+      description: The files or URLs involved, or their codec, size, frame rate and audio (ffprobe -show_streams output is ideal).
+  - type: textarea
+    id: events
+    attributes:
+      label: Events
+      description: The GaplessEvents around the problem, with timestamps.
+      render: text
+  - type: dropdown
+    id: sample
+    attributes:
+      label: Does the sample app show it too?
+      options:
+        - Not tried
+        - Yes, with the same files
+        - No, only my app
+  - type: textarea
+    id: report
+    attributes:
+      label: Device report
+      description: Attach the archive from samples/check/device-report.sh, and a screen recording for anything visual. Read logcat.txt before attaching it to a public issue.

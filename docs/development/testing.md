@@ -54,6 +54,8 @@ Test one device at a time per screen. A stick plugged into a TV that is also und
 
 `samples/check/record.sh` records the screen and checks every frame for green or black. Logs can't see a wrong picture, so record after a change to how cuts are drawn.
 
+`samples/check/device-report.sh` gathers a device's model, memory, display modes, decoders with what each declares, WebView version and logs into one archive. It's what [reporting a problem](../signage/reporting-issues.md) asks app developers to send, and the quickest way to see what a new device has.
+
 The `device-test` skill in `.claude/skills/` says which of these to run for a given question, and how to read the results.
 
 ## Which devices
