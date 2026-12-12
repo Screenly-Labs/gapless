@@ -41,9 +41,15 @@ class SampleManifest(
         playlists[name]?.let { items(it, volume, allowUhd) }
 
     /** The named items in order, or null if any id is unknown. */
-    fun items(ids: List<String>, volume: Float, allowUhd: Boolean, rtspTcp: Boolean = false): List<SampleItem>? =
+    fun items(
+        ids: List<String>,
+        volume: Float,
+        allowUhd: Boolean,
+        rtspTcp: Boolean = false,
+        urlDurationMs: Long = URL_DURATION_MS,
+    ): List<SampleItem>? =
         ids.takeIf { it.all { id -> "://" in id || id in items } }
-            ?.map { id -> items[id] ?: SampleItem(GaplessAsset.Video(id = id, uri = id, rtspTransport = if (rtspTcp) GaplessRtspTransport.Tcp else GaplessRtspTransport.Udp), URL_DURATION_MS) }
+            ?.map { id -> items[id] ?: SampleItem(GaplessAsset.Video(id = id, uri = id, rtspTransport = if (rtspTcp) GaplessRtspTransport.Tcp else GaplessRtspTransport.Udp), urlDurationMs) }
             ?.filter { allowUhd || it.asset.id in broken || !it.asset.isUhdVideo() }
             ?.map { it.withVolume(volume) }
 
@@ -105,7 +111,7 @@ class SampleManifest(
         private const val ASSET_PREFIX = "file:///android_asset/samples/"
 
         /** How long an asset given as a bare URL, such as an RTSP stream, plays before the next. */
-        private const val URL_DURATION_MS = 20_000L
+        const val URL_DURATION_MS = 20_000L
 
         /** `contain`, `cover`, `stretch` or `original`, in any case. */
         fun parseFit(name: String): GaplessFit =

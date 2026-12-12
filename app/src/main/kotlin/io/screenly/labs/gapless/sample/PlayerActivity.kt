@@ -63,9 +63,11 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_LAYOUTS = "layouts"
         const val EXTRA_SURFACE = "surface"
         const val EXTRA_RTSP_TCP = "rtspTcp"
+        const val EXTRA_URL_MS = "urlMs"
         const val EXTRA_HOLD_MS = "holdMs"
         const val EXTRA_FALLBACK = "fallback"
         const val EXTRA_DECODERS = "decoders"
+        const val EXTRA_LARGE_DECODERS = "largeDecoders"
         const val EXTRA_REUSE = "reuse"
         const val EXTRA_TRIGGER = "trigger"
         const val EXTRA_CONFIG_CHANGE_MS = "configChangeMs"
@@ -239,6 +241,12 @@ class PlayerActivity : ComponentActivity() {
         // How many video decoders the layers share; without it each uses up to two.
         maxVideoDecoders = intent.getIntExtra(EXTRA_DECODERS, 0).takeIf { it > 0 },
         rejectOverDecoderLimit = intent.getBooleanExtra(EXTRA_REJECT_OVER_LIMIT, false),
+        // How many decoders clips above 1080p may hold at once; 0 for no limit. The library's default is 1.
+        maxLargeVideoDecoders = if (intent.hasExtra(EXTRA_LARGE_DECODERS)) {
+            intent.getIntExtra(EXTRA_LARGE_DECODERS, 1).takeIf { it > 0 }
+        } else {
+            1
+        },
         // Video on SurfaceViews, which a busy page can't slow down. Only when not rotated.
         surfaceView = intent.getBooleanExtra(EXTRA_SURFACE, false),
         // true: a file after a file plays on the same decoder when it can.
@@ -314,7 +322,8 @@ class PlayerActivity : ComponentActivity() {
     ): List<SampleItem> {
         val ids = intent.getStringExtra(idsExtra)?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
         if (ids != null) {
-            manifest.items(ids, volume, allowUhd, intent.getBooleanExtra(EXTRA_RTSP_TCP, false))?.let {
+            val urlMs = intent.getIntExtra(EXTRA_URL_MS, SampleManifest.URL_DURATION_MS.toInt()).toLong()
+            manifest.items(ids, volume, allowUhd, intent.getBooleanExtra(EXTRA_RTSP_TCP, false), urlMs)?.let {
                 Log.d(TAG, "Playlist $idsExtra: ${it.map { item -> item.asset.id }}")
                 return it
             }
