@@ -695,6 +695,24 @@ class GaplessControllerTest {
     }
 
     @Test
+    fun `a fault the player recovered from reaches the host as Recovered, and a stale one doesn't`() = runTest {
+        val h = started(video("a"))
+        val a = h.plays.single()
+
+        h.controller.onRecovered(a.playbackId, GaplessEvent.Recovered.Cause.Stall, 1, otherDecoderOpen = true, message = "stuck")
+        h.controller.onRecovered(java.util.UUID.randomUUID(), GaplessEvent.Recovered.Cause.Decoder, 1, false, "old clip")
+        runCurrent()
+
+        val recovered = h.eventsOf<GaplessEvent.Recovered>().single()
+        assertEquals("a", recovered.asset.id)
+        assertEquals(a.playbackId, recovered.playbackId)
+        assertEquals(GaplessEvent.Recovered.Cause.Stall, recovered.cause)
+        assertEquals(1, recovered.attempt)
+        assertTrue(recovered.otherDecoderOpen)
+        assertEquals("a", h.current?.id)
+    }
+
+    @Test
     fun `the end of a video already replaced or stopped is not reported`() = runTest {
         val h = started(video("a"))
         val a = h.plays.single()

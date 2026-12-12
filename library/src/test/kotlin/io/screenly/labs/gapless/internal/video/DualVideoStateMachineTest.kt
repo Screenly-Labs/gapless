@@ -1,5 +1,6 @@
 package io.screenly.labs.gapless.internal.video
 
+import io.screenly.labs.gapless.GaplessEvent
 import android.net.Uri
 import android.os.Looper
 import android.view.TextureView
@@ -1090,6 +1091,87 @@ class DualVideoStateMachineTest {
         }
         val ticks = fakes.sumOf { it.positionReads }
         assertTrue("expected one tick a second, got $ticks in 10s", ticks in 9..11)
+    }
+
+    // --- Recovered faults ---
+
+    private data class Recovery(val id: java.util.UUID, val cause: GaplessEvent.Recovered.Cause, val attempt: Int, val otherOpen: Boolean)
+
+    private fun recordRecoveries(): MutableList<Recovery> = mutableListOf<Recovery>().also { list ->
+        engine.onRecoveredCallback = { id, cause, attempt, otherOpen, _ -> list += Recovery(id, cause, attempt, otherOpen) }
+    }
+
+    @Test
+    fun `a stall that is retried is reported, saying whether the next clip held a decoder`() {
+        start(GaplessVideoConfig(stallTimeoutMs = 2_000))
+        val recoveries = recordRecoveries()
+        val a = video("a")
+        playFirst(a)
+        playerOf(a).playbackState = Player.STATE_READY
+
+        var waited = 0
+        while (recoveries.isEmpty() && waited < 30) { idle(1_000); waited++ }
+        assertEquals(listOf(Recovery(a.playbackId, GaplessEvent.Recovered.Cause.Stall, 1, false)), recoveries)
+
+        // Again with the next clip staged on the other decoder.
+        engine.release()
+        start(GaplessVideoConfig(stallTimeoutMs = 2_000))
+        val staged = recordRecoveries()
+        val c = video("c")
+        playFirst(c)
+        engine.prepare(video("d"))
+        playerOf(c).playbackState = Player.STATE_READY
+        waited = 0
+        while (staged.isEmpty() && waited < 30) { idle(1_000); waited++ }
+        assertEquals(GaplessEvent.Recovered.Cause.Stall, staged.single().cause)
+        assertTrue("the staged clip held the second decoder", staged.single().otherOpen)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun `a decoder error that is retried is reported, and a network error is reported as an error`() {
+        start()
+        val recoveries = recordRecoveries()
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+
+        pa.error(PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED)
+        idle(1_010)
+        pa.error(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+        assertEquals(
+            listOf(GaplessEvent.Recovered.Cause.Decoder to 1, GaplessEvent.Recovered.Cause.Error to 2),
+            recoveries.map { it.cause to it.attempt },
+        )
+        assertTrue(recoveries.none { it.otherOpen })
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun `a clip on screen that loses its decoder to the staged clip is reported with the other decoder open`() {
+        start()
+        val recoveries = recordRecoveries()
+        val a = video("a")
+        playFirst(a)
+        engine.prepare(video("b"))
+
+        playerOf(a).error(PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED)
+        assertEquals(listOf(Recovery(a.playbackId, GaplessEvent.Recovered.Cause.Decoder, 1, true)), recoveries)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun `a fault that runs out of retries is not reported as recovered`() {
+        start()
+        val recoveries = recordRecoveries()
+        val a = video("a")
+        playFirst(a)
+        repeat(MAX_RETRIES + 1) {
+            playerOf(a).error(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+            idle(5_000)
+        }
+        assertEquals(MAX_RETRIES, recoveries.size)
+        assertEquals(1, errors.size)
     }
 
     // --- Helpers ---

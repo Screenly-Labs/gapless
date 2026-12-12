@@ -1,5 +1,6 @@
 package io.screenly.labs.gapless.internal.video
 
+import io.screenly.labs.gapless.GaplessEvent
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -262,6 +263,9 @@ internal class DualVideoStateMachine(
 
     /** The clip with [playbackId] was given a decoder beyond the shared budget. */
     var onOverLimitCallback: ((playbackId: UUID) -> Unit)? = null
+
+    /** A clip is being retried after a fault; see [GaplessEvent.Recovered]. */
+    var onRecoveredCallback: ((playbackId: UUID, cause: GaplessEvent.Recovered.Cause, attempt: Int, otherDecoderOpen: Boolean, message: String) -> Unit)? = null
 
     val isNextReady: Boolean
         get() = queued != null || playedOnto != null || ready(inactiveSlot)
@@ -995,7 +999,9 @@ internal class DualVideoStateMachine(
 
         when (classifyError(error)) {
             ErrorAction.REJOIN_LIVE -> if (retries.used(slot) < MAX_RETRIES) {
+                val otherOpen = otherDecoderOpen(slot)
                 retries.spend(slot)
+                recovered(slot, GaplessEvent.Recovered.Cause.LiveRejoin, otherOpen, message)
                 players[slot].seekToDefaultPosition()
                 players[slot].prepare()
                 return
@@ -1023,7 +1029,10 @@ internal class DualVideoStateMachine(
                 }
                 val limit = retryLimit(code)
                 if (retries.used(slot) < limit) {
+                    val otherOpen = otherDecoderOpen(slot)
                     retries.schedule(slot, limit)
+                    val cause = if (isDecoderError(code)) GaplessEvent.Recovered.Cause.Decoder else GaplessEvent.Recovered.Cause.Error
+                    recovered(slot, cause, otherOpen, message)
                     return
                 }
             }
@@ -1082,15 +1091,31 @@ internal class DualVideoStateMachine(
         // Its player is idle after the error, or is stopped here.
         park(staged, if (staged == failedSlot) "staged decoder failed" else "playing clip lost its decoder")
         // If the clip on screen was the one that lost out, it can have the decoder back now.
-        if (failedSlot == currentSlot) retries.schedule(failedSlot)
+        if (failedSlot == currentSlot) {
+            retries.schedule(failedSlot)
+            recovered(failedSlot, GaplessEvent.Recovered.Cause.Decoder, true, "the clip on screen lost its decoder to a staged clip")
+        }
         return true
+    }
+
+    /** Whether the slot other than [slot] holds a decoder, for a clip staged or on screen. */
+    private fun otherDecoderOpen(slot: Int): Boolean {
+        val other = 1 - slot
+        return items[other] != null && !deferred[other]
+    }
+
+    private fun recovered(slot: Int, cause: GaplessEvent.Recovered.Cause, otherOpen: Boolean, message: String) {
+        val item = items[slot] ?: return
+        onRecoveredCallback?.invoke(item.playbackId, cause, retries.used(slot), otherOpen, message)
     }
 
     private fun onStall(slot: Int, message: String) {
         Log.w(VIDEO_TAG, "Slot $slot (${items[slot]?.assetId}): $message")
         if (retries.used(slot) < MAX_RETRIES) {
+            val otherOpen = otherDecoderOpen(slot)
             players[slot].stop() // leaves the media item and position for the retry's prepare()
             retries.schedule(slot)
+            recovered(slot, GaplessEvent.Recovered.Cause.Stall, otherOpen, message)
         } else {
             fail(slot, message)
         }

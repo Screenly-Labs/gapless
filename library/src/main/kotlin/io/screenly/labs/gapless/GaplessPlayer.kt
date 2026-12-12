@@ -156,6 +156,9 @@ private fun PlayerLayer(
             o.onShown = { playbackId, startedAt -> controller.onShown(playbackId, startedAt) }
             o.onCompleted = { playbackId -> controller.onCompleted(playbackId) }
             o.onDecoderLimit = { playbackId, limit, rejected -> controller.onDecoderLimit(playbackId, limit, rejected) }
+            o.onRecovered = { playbackId, cause, attempt, otherOpen, message ->
+                controller.onRecovered(playbackId, cause, attempt, otherOpen, message)
+            }
         }
     }
 

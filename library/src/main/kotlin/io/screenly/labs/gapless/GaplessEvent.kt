@@ -73,6 +73,44 @@ public sealed class GaplessEvent {
     ) : GaplessEvent()
 
     /**
+     * A video hit a fault the player recovered from on its own, by retrying the clip. Nothing is
+     * needed in reply: the clip goes on from where it was, or a [PlaybackError] follows once
+     * retries run out. It says what goes wrong on a device while every clip still plays.
+     *
+     * [otherDecoderOpen] is true when the layer had a decoder open for another clip at the time,
+     * usually the next one staged behind it. Some devices can't run two decoders at once, and the
+     * second one stalls or takes the decoder from the clip on screen without an error. If faults
+     * on a device keep coming with [otherDecoderOpen] true, turn on [GaplessVideoConfig.hardCuts]
+     * for it, which applies without new players.
+     *
+     * [attempt] counts the retries of this clip so far, from 1. A clip can also be reported here
+     * while it is only staged.
+     */
+    public data class Recovered(
+        val asset: GaplessAsset,
+        val playbackId: UUID,
+        val cause: Cause,
+        val attempt: Int,
+        val otherDecoderOpen: Boolean,
+        val message: String,
+        override val timestamp: Long = System.currentTimeMillis(),
+    ) : GaplessEvent() {
+        public enum class Cause {
+            /** The video stopped moving with no error, past [GaplessVideoConfig.stallTimeoutMs]. */
+            Stall,
+
+            /** The clip's decoder failed or was taken from it. */
+            Decoder,
+
+            /** A live stream fell behind its live window and was moved back to the live edge. */
+            LiveRejoin,
+
+            /** Anything else that is retried: the network, the server, the audio output. */
+            Error,
+        }
+    }
+
+    /**
      * The asset failed to load and was never shown. A later [GaplessController.play] of it loads it
      * again. If a [GaplessController.play] was already waiting on this asset, this event ends it:
      * the previous asset stays on screen and no [Started] follows, so move on to another asset.
