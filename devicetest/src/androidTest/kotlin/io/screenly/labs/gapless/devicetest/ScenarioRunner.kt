@@ -180,8 +180,9 @@ class ScenarioRunner(private val scenario: Scenario) {
     private suspend fun drive(layer: Int, assets: List<GaplessAsset>) {
         var current = assets.first()
         recorder.play(layer, current.id, System.nanoTime())
+        var mark = events.value.size
         controller.start(current)
-        var startedAt = awaitStart(current, STARTUP_MS) ?: run {
+        var startedAt = awaitStart(current, STARTUP_MS, mark) ?: run {
             if (!failing(current)) problems += "${current.id} never started"
             System.nanoTime()
         }
@@ -193,14 +194,16 @@ class ScenarioRunner(private val scenario: Scenario) {
                 // Played ahead of time, with the time it is to start at.
                 delay(((due - System.nanoTime()) / 1_000_000 - SYNC_AHEAD_MS).coerceAtLeast(0))
                 recorder.play(layer, next.id, due)
+                mark = events.value.size
                 controller.play(next, wallAtNano(due))
             } else {
                 delay(((due - System.nanoTime()) / 1_000_000).coerceAtLeast(0))
                 recorder.play(layer, next.id, System.nanoTime())
+                mark = events.value.size
                 controller.play(next)
             }
             val playedAt = System.nanoTime()
-            startedAt = awaitStart(next, CUT_TIMEOUT_MS + if (scenario.synced) SYNC_AHEAD_MS else 0) ?: run {
+            startedAt = awaitStart(next, CUT_TIMEOUT_MS + if (scenario.synced) SYNC_AHEAD_MS else 0, mark) ?: run {
                 if (!failing(next) && !isExcused(playedAt)) problems += "${next.id} didn't start within $CUT_TIMEOUT_MS ms of being due"
                 System.nanoTime()
             }
@@ -221,9 +224,10 @@ class ScenarioRunner(private val scenario: Scenario) {
             val fresh = step.filter { seen.add(it.id) }
             val now = System.nanoTime()
             fresh.forEach { recorder.play(it.layer, it.id, now) }
+            val mark = events.value.size
             controller.play(step)
             for (asset in fresh) {
-                if (awaitStart(asset, CUT_TIMEOUT_MS) == null && !failing(asset)) problems += "${asset.id} didn't start within $CUT_TIMEOUT_MS ms of its layout"
+                if (awaitStart(asset, CUT_TIMEOUT_MS, mark) == null && !failing(asset)) problems += "${asset.id} didn't start within $CUT_TIMEOUT_MS ms of its layout"
             }
         }
         delay(scenario.stepMs)
@@ -233,11 +237,13 @@ class ScenarioRunner(private val scenario: Scenario) {
 
     /**
      * The [System.nanoTime] [asset] started at, by its [GaplessEvent.Started], or null if it
-     * failed or didn't start within [timeoutMs].
+     * failed or didn't start within [timeoutMs]. Only events from index [from] count, taken just
+     * before the asset was played: a preload error from staging is no outcome of the play() that
+     * loads the asset again.
      */
-    private suspend fun awaitStart(asset: GaplessAsset, timeoutMs: Long): Long? {
+    private suspend fun awaitStart(asset: GaplessAsset, timeoutMs: Long, from: Int): Long? {
         val outcome = withTimeoutOrNull(timeoutMs) {
-            events.first { all -> all.any { it.isOutcomeOf(asset) } }.first { it.isOutcomeOf(asset) }
+            events.first { all -> all.drop(from).any { it.isOutcomeOf(asset) } }.drop(from).first { it.isOutcomeOf(asset) }
         }
         return (outcome as? GaplessEvent.Started)?.let { nanoAtWall(it.timestamp) }
     }

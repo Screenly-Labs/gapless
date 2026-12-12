@@ -69,8 +69,9 @@ public interface GaplessDiagnostics {
 
     /**
      * The decoder's counts for a clip that has left its player: frames sent to the screen,
-     * frames dropped for arriving late, frames skipped to catch up, and the longest run of frames
-     * dropped in a row. Main thread.
+     * frames dropped for arriving late and frames skipped to catch up, all for this clip, and the
+     * longest run of frames dropped in a row since the decoder opened, which can include clips
+     * before this one on the same decoder. Main thread.
      */
     public fun onVideoFrameCounts(layer: Int, playbackId: UUID, rendered: Int, dropped: Int, skipped: Int, maxConsecutiveDropped: Int) {}
 

@@ -1,6 +1,9 @@
 package io.screenly.labs.gapless.devicetest
 
 import android.media.MediaCodecList
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import androidx.test.platform.app.InstrumentationRegistry
 import io.screenly.labs.gapless.GaplessAsset
 import io.screenly.labs.gapless.GaplessPlacement
 
@@ -110,16 +113,35 @@ object Media {
     /** How long [asset] plays for: its own duration if it has one, otherwise its file's. */
     fun playsFor(asset: GaplessAsset): Long = (asset as? GaplessAsset.Video)?.durationMs ?: sampleOf(asset.id).durationMs
 
-    /** Whether a hardware or software decoder declares it can play sample [name] at its size and rate. */
+    /**
+     * Whether a hardware or software decoder declares it can play sample [name]. The file's own
+     * track is asked about, so its profile and level count as well as its size and rate: a decoder
+     * can take 4K at 30 fps and still refuse the file's level, which ExoPlayer then refuses too.
+     */
     fun canDecode(name: String): Boolean {
         val s = sample(name)
+        val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+        val track = runCatching {
+            val extractor = MediaExtractor()
+            try {
+                InstrumentationRegistry.getInstrumentation().targetContext.assets.openFd("samples/${s.file}").use {
+                    extractor.setDataSource(it.fileDescriptor, it.startOffset, it.length)
+                }
+                (0 until extractor.trackCount).map(extractor::getTrackFormat)
+                    .firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+            } finally {
+                extractor.release()
+            }
+        }.getOrNull()
+        if (track != null) return codecs.findDecoderForFormat(track) != null
+        // The file couldn't be read (compressed in the APK): fall back to its size and rate.
         val type = when {
             name.startsWith("hevc") -> "video/hevc"
             name.startsWith("vp9") -> "video/x-vnd.on2.vp9"
             name.startsWith("av1") -> "video/av01"
             else -> "video/avc"
         }
-        return MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+        return codecs.codecInfos.any { info ->
             !info.isEncoder && info.supportedTypes.any { it.equals(type, ignoreCase = true) } &&
                 runCatching {
                     info.getCapabilitiesForType(type).videoCapabilities

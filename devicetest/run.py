@@ -3,7 +3,7 @@
 with the device's baseline.
 
   devicetest/run.py                      every scenario
-  devicetest/run.py --quick              the four of the quick run
+  devicetest/run.py --quick              the quick set only
   devicetest/run.py --only same_texture,fast_surface
   devicetest/run.py --save-baseline      also save this run as the device's baseline
   devicetest/run.py --publish            also write the device's page in docs/devices/
@@ -473,13 +473,17 @@ def from_folder(args):
     if not results:
         sys.exit(f"No scenario results in {out_dir}")
     device = next(iter(results.values()))["device"]
-    baseline_name = run["baseline_name"] + (f"-{slug(args.label)}" if args.label else "")
+    baseline_name = run["baseline_name"]
+    # The run's own label is already in its name.
+    if args.label and not baseline_name.endswith(f"-{slug(args.label)}"):
+        baseline_name += f"-{slug(args.label)}"
     finish(args, out_dir, device, results, run["statuses"], run["messages"], baseline_name, run["model_slug"])
 
 
 def finish(args, out_dir, device, results, statuses, messages, baseline_name, model_slug):
 
-    baseline_path = os.path.join(args.baselines, f"{baseline_name}.json")
+    local_path = os.path.join(args.baselines, f"{baseline_name}.json")
+    baseline_path = local_path
     baseline = None
     published = False
     if os.path.exists(baseline_path):
@@ -508,10 +512,11 @@ def finish(args, out_dir, device, results, statuses, messages, baseline_name, mo
         saved.setdefault("scenarios", {}).update(passed)
         saved.setdefault("spread", {}).update({n: r.get("spread", {}) for n, r in results.items() if n in passed})
         saved.setdefault("rounds", {}).update({n: r.get("rounds", 1) for n, r in results.items() if n in passed})
+        # Always this computer's file, even when the comparison was with a published page.
         os.makedirs(args.baselines, exist_ok=True)
-        with open(baseline_path, "w") as f:
+        with open(local_path, "w") as f:
             json.dump(saved, f, indent=2, sort_keys=True)
-        print(f"Saved {len(passed)} scenarios as the baseline in {os.path.relpath(baseline_path, ROOT)}")
+        print(f"Saved {len(passed)} scenarios as the baseline in {os.path.relpath(local_path, ROOT)}")
 
     print(f"{verdict}. Report: {os.path.relpath(os.path.join(out_dir, 'report.md'), ROOT)}")
     if any(s in ("failed", "error") for s in statuses.values()) or not statuses:

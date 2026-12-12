@@ -102,7 +102,10 @@ class Analysis(private val scenario: Scenario, private val run: ScenarioRunner.R
     private val releaseOf = releases.associateBy { it.layer to it.releaseNs }
 
     /** Where each layer's shown frames come from: drawn views where there are any, codec reports otherwise. */
-    val frameSource: Map<Int, String> = (0 until scenario.layers.size).associateWith { layer ->
+    /** The layers played: a scenario of layout steps lists none up front. */
+    private val layers: List<Int> = (recorder.plays.map { it.layer } + scenario.layers.indices).distinct().sorted()
+
+    val frameSource: Map<Int, String> = layers.associateWith { layer ->
         when {
             recorder.drawn.any { it.layer == layer } -> "drawn"
             recorder.rendered.any { it.layer == layer } -> "codec"
@@ -114,7 +117,7 @@ class Analysis(private val scenario: Scenario, private val run: ScenarioRunner.R
 
     /** The frames shown, by clip, in the order shown. */
     private val shownByClip: Map<UUID, List<Frame>> = run {
-        val all = (0 until scenario.layers.size).flatMap { layer ->
+        val all = layers.flatMap { layer ->
             val source = when (frameSource[layer]) {
                 "drawn" -> recorder.drawn
                 "codec" -> recorder.rendered
