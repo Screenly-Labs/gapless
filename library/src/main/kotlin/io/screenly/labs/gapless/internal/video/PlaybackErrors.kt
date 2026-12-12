@@ -67,6 +67,20 @@ internal fun classifyError(errorCode: Int, httpStatus: Int? = null): ErrorAction
     }
 }
 
+/**
+ * True when an RTSP stream failed because the player couldn't read its audio. Media3's Opus
+ * reader, for one, needs header packets that IP cameras never send, and the whole stream fails
+ * on the first audio packet. The stream plays if its audio track is left out.
+ */
+internal fun Throwable.isUnreadableStreamAudio(): Boolean =
+    generateSequence(this) { it.cause }.take(10).any { t ->
+        t.stackTrace.any { it.className in RTSP_AUDIO_READERS }
+    }
+
+private val RTSP_AUDIO_READERS = listOf("Opus", "Aac", "Mp4a", "Amr", "Pcm", "Ac3")
+    .map { "androidx.media3.exoplayer.rtsp.reader.Rtp${it}Reader" }
+    .toSet()
+
 /** How many times to retry an error classified as [ErrorAction.RETRY]. */
 internal fun retryLimit(errorCode: Int): Int =
     // Damaged media fails at the same spot every time; one retry (on a new player) is enough to

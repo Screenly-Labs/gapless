@@ -164,6 +164,9 @@ internal class DualVideoStateMachine(
     // Per slot: a clip cut away from on a shared SurfaceView, paused until its slot is cleared.
     private val holding = BooleanArray(2)
 
+    /** The slot's clip plays without its audio, which the player couldn't read; see [isUnreadableStreamAudio]. */
+    private val audioDropped = BooleanArray(2)
+
     private val slots = object : VideoSlots {
         override val released get() = this@DualVideoStateMachine.released
         override val currentSlot get() = this@DualVideoStateMachine.currentSlot
@@ -416,6 +419,7 @@ internal class DualVideoStateMachine(
         countFrom(slot)
         deferred[slot] = false
         holding[slot] = false
+        audioDropped[slot] = false
         leases.release(slot)
         setReady(slot, false)
         lastFrameAt[slot].set(0L)
@@ -527,7 +531,7 @@ internal class DualVideoStateMachine(
     }
 
     private fun setTracksOff(slot: Int, off: Boolean) {
-        players[slot].setTracksOff(off, muted = (items[slot]?.volume ?: 0f) <= 0f)
+        players[slot].setTracksOff(off, muted = (items[slot]?.volume ?: 0f) <= 0f || audioDropped[slot])
     }
 
     /**
@@ -996,6 +1000,18 @@ internal class DualVideoStateMachine(
         }
         Log.w(VIDEO_TAG, "Slot $slot (${item.assetId}): ${error.errorCodeName}: $message")
         val code = error.errorCode
+
+        // A stream whose audio the player can't read fails as a whole, picture included. Played
+        // again without its audio, the picture shows; once only, so it can't loop.
+        if (!audioDropped[slot] && item.volume > 0f && error.isUnreadableStreamAudio()) {
+            val otherOpen = otherDecoderOpen(slot)
+            audioDropped[slot] = true
+            retries.spend(slot)
+            recovered(slot, GaplessEvent.Recovered.Cause.Error, otherOpen, "The stream's audio can't be read; playing it without sound")
+            players[slot].setAudioEnabled(false)
+            players[slot].prepare()
+            return
+        }
 
         when (classifyError(error)) {
             ErrorAction.REJOIN_LIVE -> if (retries.used(slot) < MAX_RETRIES) {
