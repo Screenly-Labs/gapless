@@ -239,6 +239,13 @@ For two devices playing in step, `check/sync.sh` starts both, collects their log
 samples/check/sync.sh <leader serial> <follower serial> 90 --es playlist mixed --ef volume 0
 ```
 
+`check/device-report.sh` gathers what the device is: model, chip, Android version, memory, display modes, every decoder with the sizes and rates it declares, the WebView version, the app's version and memory, and the logs. Run it with `--verbose` before reproducing a problem, so the library's debug lines are kept, then without, and attach the archive to an issue. See [reporting a problem](../docs/signage/reporting-issues.md).
+
+```sh
+samples/check/device-report.sh --verbose
+samples/check/device-report.sh
+```
+
 Set `ANDROID_SERIAL` to pick the device for `check.sh` and `record.sh`. With Claude Code, the `device-test` skill in `.claude/skills/` runs these and reads the results.
 
 ## Regenerating
