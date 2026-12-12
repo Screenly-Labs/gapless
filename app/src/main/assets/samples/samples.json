@@ -97,6 +97,30 @@
       "uri": "file:///android_asset/samples/hevc_2160p30_10bit.mp4"
     },
     {
+      "id": "hevc_4096x2160p30",
+      "mimeType": "video/mp4",
+      "width": 4096,
+      "height": 2160,
+      "durationMs": 6000,
+      "uri": "file:///android_asset/samples/hevc_4096x2160p30.mp4"
+    },
+    {
+      "id": "hevc_2160x3840p30_portrait",
+      "mimeType": "video/mp4",
+      "width": 2160,
+      "height": 3840,
+      "durationMs": 6000,
+      "uri": "file:///android_asset/samples/hevc_2160x3840p30_portrait.mp4"
+    },
+    {
+      "id": "hevc_3840x1600p30_ultrawide",
+      "mimeType": "video/mp4",
+      "width": 3840,
+      "height": 1600,
+      "durationMs": 6000,
+      "uri": "file:///android_asset/samples/hevc_3840x1600p30_ultrawide.mp4"
+    },
+    {
       "id": "vp9_1080p30",
       "mimeType": "video/webm",
       "width": 1920,
@@ -769,6 +793,9 @@
       "h264_2160p30",
       "hevc_1080p30",
       "hevc_2160p30_10bit",
+      "hevc_4096x2160p30",
+      "hevc_2160x3840p30_portrait",
+      "hevc_3840x1600p30_ultrawide",
       "vp9_1080p30",
       "av1_1080p30",
       "short_a_1s",

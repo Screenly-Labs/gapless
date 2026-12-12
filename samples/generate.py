@@ -95,6 +95,10 @@ VIDEOS = [
     dict(id="h264_2160p30", w=3840, h=2160, fps=30, vcodec="h264", audio="aac48"),
     dict(id="hevc_1080p30", w=1920, h=1080, fps=30, vcodec="hevc", audio="aac48"),
     dict(id="hevc_2160p30_10bit", w=3840, h=2160, fps=30, vcodec="hevc10", audio="aac48"),
+    # 4K in other shapes: cinema 4K, portrait and ultrawide.
+    dict(id="hevc_4096x2160p30", w=4096, h=2160, fps=30, vcodec="hevc", audio="aac48"),
+    dict(id="hevc_2160x3840p30_portrait", w=2160, h=3840, fps=30, vcodec="hevc", audio="aac48"),
+    dict(id="hevc_3840x1600p30_ultrawide", w=3840, h=1600, fps=30, vcodec="hevc", audio="aac48"),
     dict(id="vp9_1080p30", w=1920, h=1080, fps=30, vcodec="vp9", audio="opus", container="webm"),
     dict(id="av1_1080p30", w=1920, h=1080, fps=30, vcodec="av1", audio="aac48"),
     dict(id="short_a_1s", w=1920, h=1080, fps=30, vcodec="h264", audio="aac48", seconds=1),

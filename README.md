@@ -454,6 +454,28 @@ What still reaches you:
 Native crashes inside a vendor codec, and ANRs, can't be caught in-process. Run the player in its own
 process with a watchdog, as the sample app does, if that matters for your deployment.
 
+### Video resolution
+
+The library is built and tested for video up to 4K. It doesn't cap resolution itself: a clip plays if
+a decoder on the device declares it can play it, and is refused with `PlaybackError` (or `PreloadError`
+while staged) if none does. What a decoder declares covers the clip's size, frame rate, profile and
+level, so a device can play 4K HEVC and refuse 4K H.264 at a level its H.264 decoder doesn't take.
+
+4K in other shapes follows the same rule. Cinema 4K (4096x2160) and ultrawide clips such as 3840x1600
+play where the decoder declares their size: on a Xiaomi TV Stick 4K, 3840x1600 plays and 4096x2160 is
+refused, since its HEVC decoder declares 3840 wide at most. A portrait clip (2160x3840) is tried wherever its landscape
+size is declared, since most decoders handle a size either way round without saying so.
+
+Anything above 1080p counts as large for the decoder limit below, whatever its shape, and 8K counts the
+same as 4K. Above 4K, a clip plays only on a device that declares it (some RK3588 boxes and 8K TVs do),
+and two decoders that size at once are beyond most of them, so expect hard cuts.
+
+`playBeyondDecoderCapabilities = true` tries a clip past what its decoder declares instead of refusing
+it. The decoder may manage, fail to open, or open and never put out a frame. On a Xiaomi TV Stick 4K an
+8K clip did the last: it was reported started after the 10 second ready timeout with nothing on screen,
+and the clip staged behind it couldn't start either until the 8K decoder was released. Use it only on a
+device you have tested with the files you play.
+
 ### Several things on screen at once
 
 One `GaplessPlayer` and one `GaplessController` cover the whole screen. Each asset says where it goes:

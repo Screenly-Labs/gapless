@@ -109,6 +109,8 @@ def run_scenarios(args):
         cmd += ["-e", "class", TEST_CLASS]
         if args.quick:
             cmd += ["-e", "annotation", f"{PACKAGE}.Quick"]
+    if args.risky:
+        cmd += ["-e", "risky", "true"]
     cmd.append(RUNNER)
     statuses = {}
     messages = {}
@@ -335,7 +337,7 @@ def publish(device, results, statuses, model_slug):
     skipped = sorted(n for n, s in statuses.items() if s == "skipped")
     failed = sorted(n for n, s in statuses.items() if s in ("failed", "error"))
     if skipped:
-        lines.append(f"Skipped, since no decoder declares it can play their clips: {', '.join(skipped)}.")
+        lines.append(f"Skipped, since no decoder declares it can play their clips, or they run only with --risky: {', '.join(skipped)}.")
         lines.append("")
     if failed:
         lines.append(f"Failed: {', '.join(failed)}. See the run's report for why.")
@@ -376,6 +378,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--quick", action="store_true", help="run the quick scenarios only")
     parser.add_argument("--only", help="comma-separated scenario names")
+    parser.add_argument("--risky", action="store_true", help="also run the scenarios that can leave the decoders broken until a reboot; best with --only")
     parser.add_argument("--skip-build", action="store_true", help="install the APKs already built")
     parser.add_argument("--save-baseline", action="store_true", help="keep this run's passing scenarios as the device's baseline")
     parser.add_argument("--baselines", default=os.environ.get("GAPLESS_BASELINES", os.path.join(ROOT, "devicetest/baselines")),
