@@ -573,11 +573,14 @@ internal class DualVideoStateMachine(
         // A parked clip has no tracks to render, so it is ready at once and its clock would run
         // while hardCut() rebinds the views and opens its decoder: the frames due by then would be
         // skipped. hardCut() starts it once its first frame is drawn.
+        starts.expect(target, item.playbackId, afterReady = startsOver, afterShown = surfaces.drawnByApp)
+        currentSlot = target
         if (!deferred[target]) {
             // A staged clip on a TextureView is shown once the window draws the swap of views, and
             // a slow TV took 60 to 100 ms to get there. Running meanwhile, the clip released frames
             // that no draw picked up: it went from its first frame to its fourth. It waits on its
-            // first frame until the swap is drawn, then runs.
+            // first frame until the swap is drawn, then runs. On a SurfaceView the wait is none and
+            // this runs at once, so it comes after currentSlot is set.
             val generation = slotGeneration[target]
             surfaces.afterNextDraw {
                 if (!released && slotGeneration[target] == generation && target == currentSlot) {
@@ -585,8 +588,6 @@ internal class DualVideoStateMachine(
                 }
             }
         }
-        starts.expect(target, item.playbackId, afterReady = startsOver, afterShown = surfaces.drawnByApp)
-        currentSlot = target
         watchdog.reset()
         watchdog.start()
         if (item.timeline != null) timeline.start(target) else timeline.stop()

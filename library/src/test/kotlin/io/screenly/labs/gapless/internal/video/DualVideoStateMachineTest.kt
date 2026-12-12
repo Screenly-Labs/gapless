@@ -1674,6 +1674,25 @@ class DualVideoStateMachineTest {
     }
 
     @Test
+    fun `on SurfaceViews a staged clip plays once cut to`() {
+        start(surfaceView = true)
+        val a = video("a")
+        val b = video("b")
+        engine.prepare(a)
+        val pa = playerOf(a)
+        pa.ready()
+        engine.play(a)
+        assertTrue(pa.mock.playWhenReady)
+
+        engine.prepare(b)
+        val pb = playerOf(b)
+        pb.ready()
+        engine.play(b)
+
+        assertTrue("set playing at the cut, not left paused on its first frame", pb.mock.playWhenReady)
+    }
+
+    @Test
     fun `on SurfaceViews the cut hands the surface over and stops the old clip afterwards`() {
         start(surfaceView = true)
         val a = video("a")
