@@ -105,12 +105,13 @@ class PlaybackErrorsTest {
     }
 
     @Test
-    fun `a file with sound and no video is refused, and one whose tracks aren't known yet is not`() {
+    fun `a file with sound and no video is sound only, not unsupported video`() {
         val mp3 = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_MPEG).build()
         val audioOnly = Tracks(listOf(Tracks.Group(TrackGroup(mp3), false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true))))
-        assertEquals(NO_VIDEO_TRACK, audioOnly.unsupportedVideoMessage())
-        assertEquals(NO_VIDEO_TRACK, audioOnly.unsupportedVideoMessage(beyondCapabilities = true))
-        assertNull(Tracks.EMPTY.unsupportedVideoMessage())
+        assertNull(audioOnly.unsupportedVideoMessage())
+        assertTrue(audioOnly.isSoundOnly())
+        assertFalse(videoTracks(C.FORMAT_HANDLED).isSoundOnly())
+        assertFalse(Tracks.EMPTY.isSoundOnly(), "tracks not known yet")
     }
 
     private fun rendererError(code: Int, support: Int) = ExoPlaybackException.createForRenderer(

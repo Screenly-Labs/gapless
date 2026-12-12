@@ -167,6 +167,9 @@ internal class DualVideoStateMachine(
     /** The slot's clip plays without its audio, which the player couldn't read; see [isUnreadableStreamAudio]. */
     private val audioDropped = BooleanArray(2)
 
+    /** The slot's clip has sound and no video track; the layer shows its background while it plays. */
+    private val soundOnly = BooleanArray(2)
+
     private val slots = object : VideoSlots {
         override val released get() = this@DualVideoStateMachine.released
         override val currentSlot get() = this@DualVideoStateMachine.currentSlot
@@ -326,6 +329,7 @@ internal class DualVideoStateMachine(
     private fun canQueue(item: PlaybackItem.Video): Boolean {
         if (!config.reuseDecoder || retired || pendingFlip != -1 || queuedPlayed) return false
         val slot = currentSlot
+        if (soundOnly[slot]) return false
         val playing = items[slot] ?: return false
         if (deferred[slot] || !isProgressive(playing) || !isProgressive(item)) return false
         // The player loads both clips with one set of headers, and switches audio on or off for
@@ -420,6 +424,7 @@ internal class DualVideoStateMachine(
         deferred[slot] = false
         holding[slot] = false
         audioDropped[slot] = false
+        soundOnly[slot] = false
         leases.release(slot)
         setReady(slot, false)
         lastFrameAt[slot].set(0L)
@@ -595,7 +600,7 @@ internal class DualVideoStateMachine(
         // A parked clip has no tracks to render, so it is ready at once and its clock would run
         // while hardCut() rebinds the views and opens its decoder: the frames due by then would be
         // skipped. hardCut() starts it once its first frame is drawn.
-        starts.expect(target, item.playbackId, afterReady = startsOver, afterShown = surfaces.drawnByApp)
+        starts.expect(target, item.playbackId, afterReady = startsOver, afterShown = surfaces.drawnByApp && !soundOnly[target])
         currentSlot = target
         if (!deferred[target]) {
             // A staged clip on a TextureView is shown once the window draws the swap of views, and
@@ -613,7 +618,6 @@ internal class DualVideoStateMachine(
         watchdog.reset()
         watchdog.start()
         if (item.timeline != null) timeline.start(target) else timeline.stop()
-        hardCuts.onCut()
 
         if (deferred[target]) {
             hardCut(from = old, to = target, item, replacesClip)
@@ -621,9 +625,10 @@ internal class DualVideoStateMachine(
         }
 
         diagnostics?.cut(item.playbackId, LayerProbe.Cut.Seamless)
-        leases.acquire(target, playing = true) // the staged clip's decoder can't be taken any more
+        // The staged clip's decoder can't be taken any more. A clip with no video holds none.
+        if (!soundOnly[target]) leases.acquire(target, playing = true)
         pendingFlip = -1
-        renderState = renderState.copy(activeSlot = target, blankSlot = -1)
+        renderState = renderState.copy(activeSlot = target, blankSlot = if (soundOnly[target]) target else -1)
         surfaces.settle(target)
         syncViews()
         releaseSlot(old)
@@ -690,7 +695,6 @@ internal class DualVideoStateMachine(
         setFraming(slot, item.framing)
         watchdog.reset()
         watchdog.start()
-        hardCuts.onCut()
         // Not played yet: the host is told it started once it is, dated from when it did.
         if (played) expectQueuedStart(slot, item) else playedOnto = item
     }
@@ -764,7 +768,7 @@ internal class DualVideoStateMachine(
             override fun run() {
                 if (released || slotGeneration[slot] != generation || items[slot] == null) return
                 val onScreen = slot == currentSlot
-                if (deferred[slot] || lastFrameAt[slot].get() != 0L) return
+                if (deferred[slot] || soundOnly[slot] || lastFrameAt[slot].get() != 0L) return
                 if (!onScreen && surfaces.isStagedWithoutSurface(slot)) return
                 val state = players[slot].playbackState
                 if (state == Player.STATE_IDLE || state == Player.STATE_ENDED) return
@@ -790,6 +794,7 @@ internal class DualVideoStateMachine(
         if (slot != currentSlot && items[currentSlot] != null) {
             Log.w(VIDEO_TAG, "Slot $slot (${items[slot]?.assetId}): staged decoder drew nothing in ${seconds}s")
             hardCuts.onStagedDecoderFailed(items[slot]?.playbackId)
+            recovered(slot, GaplessEvent.Recovered.Cause.Decoder, true, "a second video decoder drew nothing; cuts are hard cuts from now on")
             park(slot, "staged decoder drew nothing")
         } else {
             onStall(slot, "Video decoder drew nothing in ${seconds}s")
@@ -836,7 +841,13 @@ internal class DualVideoStateMachine(
         if (isReady && surfaces.onReady(slot)) return
         if (playbackState == Player.STATE_ENDED) onPlaybackEnded(slot)
         if (isReady && surfaces.isStagedWithoutSurface(slot) && !deferred[slot]) setReady(slot, true)
+        if (isReady && soundOnly[slot]) setReady(slot, true)
         if (isReady) starts.onReady(slot)
+    }
+
+    /** A clip with sound and no picture starts when it starts playing; there's no frame to mark it. */
+    private fun onIsPlayingChanged(slot: Int, isPlaying: Boolean) {
+        if (isPlaying && soundOnly[slot]) starts.onFrame(slot)
     }
 
     /** [slot]'s player reached the end of its media. */
@@ -870,6 +881,7 @@ internal class DualVideoStateMachine(
         slotGeneration[slot]++
         items[slot] = null
         holding[slot] = false
+        soundOnly[slot] = false
         requestHeaders.set(slot, emptyMap())
         deferred[slot] = false
         large[slot] = null
@@ -1101,8 +1113,10 @@ internal class DualVideoStateMachine(
         val staged = if (failedSlot == currentSlot) other else failedSlot
         if (staged == failedSlot) {
             hardCuts.onStagedDecoderFailed(items[staged]?.playbackId)
+            recovered(staged, GaplessEvent.Recovered.Cause.Decoder, true, "a second video decoder failed to open; cuts are hard cuts from now on")
         } else {
-            hardCuts.onPlayingDecoderLost()
+            // The app hears of it through Recovered below, and decides whether to ask for hard cuts.
+            Log.w(VIDEO_TAG, "Playing clip lost its decoder; the next cut is a hard cut")
         }
         // Its player is idle after the error, or is stopped here.
         park(staged, if (staged == failedSlot) "staged decoder failed" else "playing clip lost its decoder")
@@ -1139,6 +1153,10 @@ internal class DualVideoStateMachine(
 
     private fun onTracksChanged(slot: Int, tracks: Tracks) {
         if (items[slot] == null) return
+        if (tracks.isSoundOnly()) {
+            onSoundOnly(slot)
+            return
+        }
         val message = tracks.unsupportedVideoMessage(config.playBeyondDecoderCapabilities)
         if (message != null) {
             Log.w(VIDEO_TAG, "Slot $slot: $message")
@@ -1147,6 +1165,47 @@ internal class DualVideoStateMachine(
         }
         if (decideProbe(slot, tracks)) return
         learnSize(slot, tracks)
+    }
+
+    /**
+     * [slot]'s clip turned out to have sound and no video track, such as an MP3. It plays like any
+     * clip, but holds no video decoder, is ready once its player is, and shows the asset's
+     * background on the layer while it plays. Whether to give the library such files is the app's
+     * choice.
+     */
+    private fun onSoundOnly(slot: Int) {
+        val item = items[slot] ?: return
+        if (soundOnly[slot]) return
+        // Probed to see whether it could share the decoders of the clip on screen: it can't, so it
+        // is loaded in its slot as usual, and comes back here once its tracks are listed again.
+        if (probing?.playbackId == item.playbackId) {
+            probing = null
+            load(slot, item)
+            return
+        }
+        Log.i(VIDEO_TAG, "Slot $slot (${item.assetId}): sound only; the layer shows its background while it plays")
+        soundOnly[slot] = true
+        starts.soundOnly(slot)
+        large[slot] = false
+        syncLarge(slot)
+        leases.release(slot)
+        if (hardCuts.isOnTrial(item.playbackId)) hardCuts.endTrial("the parked clip has no video")
+        if (deferred[slot]) {
+            // Parked for a hard cut, with its tracks off: it needs no decoder to wait for.
+            deferred[slot] = false
+            hardCutReason[slot] = null
+            sizing[slot] = false
+            setTracksOff(slot, false)
+        }
+        if (players[slot].playbackState == Player.STATE_READY) setReady(slot, true)
+        if (slot != currentSlot) return
+        renderState = renderState.copy(activeSlot = slot, blankSlot = slot)
+        syncViews()
+        if (pendingFlip == slot) {
+            // A hard cut waits for the first frame before the clip runs; there won't be one.
+            pendingFlip = -1
+            players[slot].playWhenReady = true
+        }
     }
 
     /**
@@ -1380,6 +1439,7 @@ internal class DualVideoStateMachine(
                     override fun onRenderedFirstFrame() = onFirstFrame(slot)
                     override fun onPlaybackStateChanged(playbackState: Int) =
                         onPlaybackStateChanged(slot, playbackState)
+                    override fun onIsPlayingChanged(isPlaying: Boolean) = onIsPlayingChanged(slot, isPlaying)
                     // TextureView stretches frames to its bounds, so the slot has to carry the real ratio.
                     override fun onVideoSizeChanged(videoSize: VideoSize) {
                         if (isFrozen(slot)) return

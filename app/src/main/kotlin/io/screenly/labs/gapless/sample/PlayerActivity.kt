@@ -44,6 +44,7 @@ import androidx.lifecycle.lifecycleScope
 import io.screenly.labs.gapless.GaplessAsset
 import io.screenly.labs.gapless.GaplessController
 import io.screenly.labs.gapless.GaplessPlacement
+import io.screenly.labs.gapless.GaplessWebConfig
 import io.screenly.labs.gapless.GaplessPlayer
 import io.screenly.labs.gapless.GaplessRotation
 import io.screenly.labs.gapless.GaplessVideoConfig
@@ -220,6 +221,7 @@ class PlayerActivity : ComponentActivity() {
                         controller = controller,
                         rotation = rotation,
                         videoConfig = videoConfig,
+                        webConfig = webConfig,
                         layerKinds = kinds2?.let { mapOf(1 to it) } ?: emptyMap(),
                     )
                     // The library falls back to TextureView when the player is rotated.
@@ -289,6 +291,7 @@ class PlayerActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         controller = runner.controller,
                         videoConfig = videoConfig,
+                        webConfig = webConfig,
                     )
                     VideoPathLabel(runner.controller, layers, surfaceView = videoConfig.surfaceView)
                     if (showClock) SharedClock(sync, runner)
@@ -410,3 +413,8 @@ private fun DeviceClock() {
         )
     }
 }
+
+/** Sites lay themselves out for a desktop browser, as a TV screen needs, not their mobile layout. */
+private val webConfig = GaplessWebConfig(
+    userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+)

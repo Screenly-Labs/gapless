@@ -24,6 +24,8 @@ object Media {
         val durationMs: Long = 0,
         /** For an animated image: how many times it plays before it completes; null to loop for good. */
         val loops: Int? = null,
+        /** Sound and no video track: it plays with no frame to show. */
+        val soundOnly: Boolean = false,
     )
 
     private val samples = mapOf(
@@ -71,8 +73,8 @@ object Media {
         "broken_truncated" to video("broken_truncated_mp4.mp4", "video/mp4", 1920, 1080, 30),
         "broken_missing" to video("broken_missing_mp4.mp4", "video/mp4", 1920, 1080, 30),
         // Sound and no video, given as a video.
-        "audio_only_m4a" to video("broken_audio_only_m4a.m4a", "video/mp4", 1920, 1080, 30, 5_000),
-        "audio_only_mp3" to video("broken_audio_only_mp3.mp3", "video/mp4", 1920, 1080, 30, 5_000),
+        "audio_only_m4a" to video("broken_audio_only_m4a.m4a", "video/mp4", 1920, 1080, 30, 5_000).copy(soundOnly = true),
+        "audio_only_mp3" to video("broken_audio_only_mp3.mp3", "video/mp4", 1920, 1080, 30, 5_000).copy(soundOnly = true),
         // Above what any decoder declares it can play.
         "broken_8k" to video("broken_hevc_4320p.mp4", "video/mp4", 7680, 4320, 30),
     )

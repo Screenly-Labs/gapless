@@ -8,12 +8,13 @@ import java.util.UUID
  * once the outgoing one has let go of its own.
  *
  * That is so from the start when the config asks for it, and nothing then turns it off. Otherwise
- * it is switched on by what the device does:
- * - A staged clip whose decoder fails to open beside a playing one. The switch is on trial until
- *   that clip draws at its cut. If its decoder still fails with the other slot empty, the clip
- *   was at fault and seamless cuts resume.
- * - The playing clip losing its decoder while the next is staged, on two cuts in a row. Once is
- *   noise: another app may have taken the codec.
+ * it is switched on when a staged clip's decoder fails to open beside a playing one, since the
+ * clip can't be staged any other way. The switch is on trial until that clip draws at its cut. If
+ * its decoder still fails with the other slot empty, the clip was at fault and seamless cuts
+ * resume.
+ *
+ * Other signs that a device struggles with two decoders, such as the playing clip losing its own,
+ * are reported to the app (GaplessEvent.Recovered), which decides whether to ask for hard cuts.
  */
 internal class HardCutSwitch(private var always: Boolean) {
     /** Cuts are hard cuts. */
@@ -29,24 +30,10 @@ internal class HardCutSwitch(private var always: Boolean) {
         this.always = always
         on = always
         trialPlaybackId = null
-        reclaimStreak = 0
-        reclaimedSinceCut = false
     }
 
     // The parked clip whose decoder error turned the switch on, while that is still on trial.
     private var trialPlaybackId: UUID? = null
-
-    // Cuts in a row whose playing clip lost its decoder while the next clip was staged.
-    private var reclaimStreak = 0
-
-    // Whether the playing clip lost its decoder to a staged one since the last cut.
-    private var reclaimedSinceCut = false
-
-    /** A clip was cut to. */
-    fun onCut() {
-        if (!reclaimedSinceCut) reclaimStreak = 0
-        reclaimedSinceCut = false
-    }
 
     /**
      * The staged clip [playbackId] failed to open its decoder next to a playing one. Only that
@@ -58,24 +45,6 @@ internal class HardCutSwitch(private var always: Boolean) {
         Log.w(VIDEO_TAG, "Second video decoder failed to open; trying hard cuts")
         on = true
         trialPlaybackId = playbackId
-    }
-
-    /**
-     * The playing clip lost its decoder while the next was staged. The caller parks the staged
-     * clip for this one cut; a second cut in a row means staging is the cause.
-     */
-    fun onPlayingDecoderLost() {
-        if (!reclaimedSinceCut) {
-            reclaimedSinceCut = true
-            reclaimStreak++
-        }
-        if (reclaimStreak >= RECLAIM_STREAK_FOR_HARD_CUTS && !on) {
-            Log.w(VIDEO_TAG, "Playing clip lost its decoder on $reclaimStreak cuts in a row; switching to hard cuts")
-            on = true
-            trialPlaybackId = null
-        } else {
-            Log.w(VIDEO_TAG, "Playing clip lost its decoder; next cut is a hard cut")
-        }
     }
 
     /** Whether [playbackId] is the parked clip the switch is on trial with. */
@@ -101,11 +70,5 @@ internal class HardCutSwitch(private var always: Boolean) {
     /** Playback was cleared. A confirmed switch stays; one on trial is dropped. */
     fun reset() {
         if (trialPlaybackId != null) endTrial("playback was cleared")
-        reclaimStreak = 0
-        reclaimedSinceCut = false
-    }
-
-    private companion object {
-        const val RECLAIM_STREAK_FOR_HARD_CUTS = 2
     }
 }

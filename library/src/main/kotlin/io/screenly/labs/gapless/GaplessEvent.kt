@@ -83,8 +83,9 @@ public sealed class GaplessEvent {
      * on a device keep coming with [otherDecoderOpen] true, turn on [GaplessVideoConfig.hardCuts]
      * for it, which applies without new players.
      *
-     * [attempt] counts the retries of this clip so far, from 1. A clip can also be reported here
-     * while it is only staged.
+     * [attempt] counts the retries of this clip so far, from 1. It is 0 for a staged clip whose
+     * decoder failed to open, or drew nothing, beside the clip on screen: that clip isn't retried
+     * but cut to with a hard cut, and the layer's cuts are hard cuts from then on.
      */
     public data class Recovered(
         val asset: GaplessAsset,

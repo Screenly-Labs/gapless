@@ -58,8 +58,8 @@ public sealed interface GaplessAsset {
 
     /**
      * A video file or stream, played by ExoPlayer. A file with sound and no video track, such as
-     * an MP3, is refused with a [GaplessEvent.PreloadError] or [GaplessEvent.PlaybackError] once
-     * its tracks are known.
+     * an MP3, plays too: the layer shows [backgroundColor] while it does, and it holds no video
+     * decoder. Whether to give the library such files is the app's choice.
      *
      * @property mimeType The video's MIME type, such as `video/mp4` or `application/x-mpegURL`.
      * Only needed for a stream whose URL doesn't show what it is: ExoPlayer recognises `.m3u8`,

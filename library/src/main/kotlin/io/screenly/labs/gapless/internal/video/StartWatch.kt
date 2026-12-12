@@ -68,6 +68,14 @@ internal class StartWatch(
         if (watchFrames[slot].compareAndSet(true, false)) handler.post { report(slot) }
     }
 
+    /**
+     * [slot]'s clip has sound and no picture: it starts when its player starts playing, which the
+     * caller reports through [onFrame], and there are no frames to wait to be shown.
+     */
+    fun soundOnly(slot: Int) {
+        whenShown[slot] = false
+    }
+
     /** Stops watching [slot]'s frames; a start still expected can be reported another way. */
     fun stopWatching(slot: Int) = watchFrames[slot].set(false)
 
