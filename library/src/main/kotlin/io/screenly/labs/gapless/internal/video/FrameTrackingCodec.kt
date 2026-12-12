@@ -5,24 +5,50 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 
 /**
- * Makes codec adapters that report when each frame they release reaches the screen, as
- * (release time, time shown), from the codec's frame-rendered reports. Some devices don't send
- * them, and others send them in batches.
+ * Makes the adapters for video codecs. With [onShown] they report when each frame they release
+ * reaches the screen, as (release time, time shown), from the codec's frame-rendered reports. Some
+ * devices don't send them, and others send them in batches.
+ *
+ * Either way a codec that throws while it is stopped is still released; see [releaseTolerating].
  */
 @OptIn(UnstableApi::class)
 internal class FrameTrackingCodecFactory(
     private val factory: MediaCodecAdapter.Factory,
-    private val onShown: (releaseTimeNs: Long, shownNs: Long) -> Unit,
+    private val onShown: ((releaseTimeNs: Long, shownNs: Long) -> Unit)?,
 ) : MediaCodecAdapter.Factory {
     override fun createAdapter(configuration: MediaCodecAdapter.Configuration): MediaCodecAdapter {
         val codec = factory.createAdapter(configuration)
         // Audio codecs render nothing.
-        return if (configuration.surface == null) codec else FrameTrackingCodec(codec, onShown)
+        if (configuration.surface == null) return codec
+        return if (onShown == null) ReleasingCodec(codec) else FrameTrackingCodec(codec, onShown)
     }
+}
+
+/**
+ * Releases [codec], reporting it released even if stopping it threw. Media3 stops a codec before
+ * releasing it and releases it whatever the stop does, but when the stop throws, as a Fire TV
+ * Stick's HEVC decoder does after a clip beyond its capabilities was refused, Media3 skips its
+ * report that the decoder was released. The engine and an app's diagnostics then count a decoder
+ * open that is gone, and a shared SurfaceView waits for a release that never comes.
+ */
+@OptIn(UnstableApi::class)
+private fun releaseTolerating(codec: MediaCodecAdapter) {
+    try {
+        codec.release()
+    } catch (e: IllegalStateException) {
+        Log.w(VIDEO_TAG, "A video decoder failed to stop; it was released anyway", e)
+    }
+}
+
+/** A video codec with nothing to track but its release; see [releaseTolerating]. */
+@OptIn(UnstableApi::class)
+private class ReleasingCodec(private val codec: MediaCodecAdapter) : MediaCodecAdapter by codec {
+    override fun release() = releaseTolerating(codec)
 }
 
 @OptIn(UnstableApi::class)
@@ -81,6 +107,8 @@ private class FrameTrackingCodec(
     }
 
     override fun setParameters(params: Bundle) = codec.setParameters(params)
+
+    override fun release() = releaseTolerating(codec)
 
     private companion object {
         const val MAX_PENDING = 240

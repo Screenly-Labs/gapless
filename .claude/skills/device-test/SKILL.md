@@ -18,7 +18,7 @@ Don't run two tests on one device at once, and don't start a test on a device an
 
 ## Which test
 
-Start with the device scenarios (see `docs/device-scenarios.md`). They play every mode (two decoders or one reused, TextureView and SurfaceView, hard cuts, triggered cuts, two layers, 4K, sound, config changes, broken files), measure every cut and clip frame by frame, and compare the numbers with the device's saved baseline. Run the quick set after any change to the library, all of them before a release and on any new device. Save a baseline (`--save-baseline`) on a device that has none, once a run on a known good commit passes. Baselines stay on this computer and are never committed. When a device passes everything for the first time, offer to publish its page (`--publish`, written to `docs/devices/`) and link it from the README's "Tested on" row; don't publish unasked.
+Start with the device scenarios (see `docs/device-scenarios.md`). They play every mode (two decoders or one reused, TextureView and SurfaceView, hard cuts, triggered cuts, two layers, 4K, sound, config changes, broken files), measure every cut and clip frame by frame, and compare the numbers with the device's saved baseline. Run the quick set after any change to the library, all of them before a release and on any new device. Save a baseline (`--save-baseline`) on a device that has none, once a run on a known good commit passes. Baselines stay on this computer and are never committed. When a device passes everything for the first time, offer to publish its page (`--publish`, written to `docs/devices/`) and add it to `docs/devices/README.md`; don't publish unasked.
 
 The on-device tests in `library/src/androidTest` (`docs/device-tests.md`) are a two-minute pass or fail on whether clips start, end and survive a rebuild, with no numbers.
 
@@ -136,4 +136,4 @@ Give the person the verdict first, then the report's table, then each failure an
 
 If a failure looks like a library bug, say which scenario shows it and give the one command that reproduces it (the playlist and extras are in the report). Don't fix it as part of the test unless asked.
 
-For a device that passed the normal test, offer to add a row to the "Tested on" table in `README.md`: the model, and one line on what works (seamless or hard cuts, which video path, resolution). Don't add it unasked.
+For a device that passed, offer to add it to `docs/devices/README.md`: publish its page with `devicetest/run.py --publish`, then write its section there (what works and how, a config to start from, known issues) and its row in the table. Don't add it unasked, and keep details of the test setup (addresses, other devices on the same TV) out of it.

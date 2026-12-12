@@ -142,7 +142,7 @@ Save a baseline from a run of three rounds or more (`--repeat 3 --save-baseline`
 
 ## Device pages
 
-`--publish` writes a page for the device into `docs/devices/<model>.md`, with what it has, which scenarios it passed and its numbers for each, and the same numbers in `<model>.json`. Commit those, and link the page from the README's "Tested on" row. Publish when a device is first qualified and at a release, not after every run.
+`--publish` writes a page for the device into `docs/devices/<model>.md`, with what it has, which scenarios it passed and its numbers for each, and the same numbers in `<model>.json`. Commit those, and add the device to [docs/devices/README.md](devices/README.md), with what works, a config to start from and the known issues. Publish when a device is first qualified and at a release, not after every run.
 
 A run on a device with no baseline on that computer is compared with its model's published numbers instead. That comparison is a guide: another unit, firmware or display can differ, so a worse number there is reported but doesn't fail the run.
 
