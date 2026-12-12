@@ -6,6 +6,8 @@ Plays video, images, and web content in a continuous loop. Transitions are prelo
 
 Gapless was created by [514sid](https://github.com/514sid), who wrote and maintained it as `io.github.514sid:gapless` before it moved to Screenly Labs. See [Credits](#credits).
 
+Building a signage player on it? [docs/signage](docs/signage/README.md) is a guide to doing that well: what the library leaves to your app, how to configure it per device, preparing content, and the traps found on real devices.
+
 ## Tested on
 
 Amazon Fire TV Stick 4K, Xiaomi TV Stick 4K, a TCL Android TV, and boxes on Rockchip RK3528 and Allwinner H616 chips. [Tested devices](docs/devices/README.md) has what works on each, a config to start from and the known issues.
