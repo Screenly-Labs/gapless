@@ -170,6 +170,9 @@ internal class DualVideoStateMachine(
     /** The slot's clip has sound and no video track; the layer shows its background while it plays. */
     private val soundOnly = BooleanArray(2)
 
+    /** The slot's staged clip was found waiting on a source that sends nothing; logged once. */
+    private val starvedLogged = BooleanArray(2)
+
     private val slots = object : VideoSlots {
         override val released get() = this@DualVideoStateMachine.released
         override val currentSlot get() = this@DualVideoStateMachine.currentSlot
@@ -425,6 +428,7 @@ internal class DualVideoStateMachine(
         holding[slot] = false
         audioDropped[slot] = false
         soundOnly[slot] = false
+        starvedLogged[slot] = false
         leases.release(slot)
         setReady(slot, false)
         lastFrameAt[slot].set(0L)
@@ -792,6 +796,18 @@ internal class DualVideoStateMachine(
     private fun onNoFirstFrame(slot: Int) {
         val seconds = FIRST_FRAME_TIMEOUT_MS / 1000
         if (slot != currentSlot && items[currentSlot] != null) {
+            // A decoder can only be blamed if it had something to decode. A stream that sends
+            // nothing, such as a camera that hung, leaves the staged clip with no data at all:
+            // that's the source, and the staged clip waits for it, out of sight.
+            if (players[slot].totalBufferedDuration <= 0L) {
+                if (!starvedLogged[slot]) {
+                    starvedLogged[slot] = true
+                    Log.w(VIDEO_TAG, "Slot $slot (${items[slot]?.assetId}): staged clip has had no data in ${seconds}s; waiting for its source")
+                }
+                decoderOpenedAt[slot] = SystemClock.elapsedRealtime()
+                watchFirstFrame(slot)
+                return
+            }
             Log.w(VIDEO_TAG, "Slot $slot (${items[slot]?.assetId}): staged decoder drew nothing in ${seconds}s")
             hardCuts.onStagedDecoderFailed(items[slot]?.playbackId)
             recovered(slot, GaplessEvent.Recovered.Cause.Decoder, true, "a second video decoder drew nothing; cuts are hard cuts from now on")
@@ -855,8 +871,37 @@ internal class DualVideoStateMachine(
         val item = items[slot] ?: return
         // Only the clip that is playing; a staged one sits paused on its first frame.
         if (slot != currentSlot || deferred[slot] || item.playbackId == completedId) return
+        if (isLiveStream(slot)) {
+            onLiveStreamEnded(slot)
+            return
+        }
         completedId = item.playbackId
         onCompletedCallback?.invoke(item.playbackId)
+    }
+
+    /** A stream with no end of its own, such as a camera: its media never reaches an end on purpose. */
+    private fun isLiveStream(slot: Int): Boolean {
+        val p = players[slot]
+        return p.isCurrentMediaItemLive || p.duration == C.TIME_UNSET
+    }
+
+    /**
+     * A live stream's media ended: the source stopped sending, as a camera does when it hangs or
+     * restarts, and ExoPlayer took the silence for the end. It is reconnected like a stall, and
+     * reported as a [GaplessEvent.PlaybackError] once the retries run out, never as completed.
+     */
+    private fun onLiveStreamEnded(slot: Int) {
+        val message = "The live stream stopped sending"
+        Log.w(VIDEO_TAG, "Slot $slot (${items[slot]?.assetId}): $message")
+        if (retries.used(slot) < MAX_RETRIES) {
+            val otherOpen = otherDecoderOpen(slot)
+            players[slot].stop()
+            players[slot].seekToDefaultPosition()
+            retries.schedule(slot)
+            recovered(slot, GaplessEvent.Recovered.Cause.Error, otherOpen, message)
+        } else {
+            fail(slot, message)
+        }
     }
 
     // --- Taking a clip off ---
