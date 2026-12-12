@@ -1,0 +1,272 @@
+package io.screenly.labs.gapless.devicetest
+
+import android.hardware.display.DisplayManager
+import android.media.AudioManager
+import android.os.Debug
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import io.screenly.labs.gapless.GaplessAsset
+import io.screenly.labs.gapless.GaplessController
+import io.screenly.labs.gapless.GaplessDiagnosticsApi
+import io.screenly.labs.gapless.GaplessEvent
+import io.screenly.labs.gapless.ExperimentalGaplessApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Plays a [Scenario] on screen the way an app would, recording everything, and returns the
+ * recording. Each layer starts its first asset, stages the next as soon as one starts, and plays
+ * it when the one before is due to end (or as far through as [Scenario.cutAt] says), timed from
+ * the [GaplessEvent.Started] of the one before.
+ */
+@OptIn(GaplessDiagnosticsApi::class, ExperimentalGaplessApi::class)
+class ScenarioRunner(private val scenario: Scenario) {
+
+    class Run(
+        val recorder: Recorder,
+        /** The [System.nanoTime] at a wall-clock millisecond, to put event timestamps on that clock. */
+        val nanoAtWall: (Long) -> Long,
+        val pssBeforeKb: Long,
+        val pssAfterKb: Long,
+        /** What went wrong driving the scenario: an asset that never started, and the like. */
+        val problems: List<String>,
+        /**
+         * Times when the app wasn't showing, or was being rebuilt, because of an [Scenario.Action]:
+         * cuts due then aren't measured, and assets played then needn't start on time.
+         */
+        val excused: List<LongRange>,
+        /** Decoders still open a second after the player was closed. */
+        val decodersLeftOpen: Int,
+    )
+
+    private val recorder = Recorder()
+    private val events = MutableStateFlow<List<GaplessEvent>>(emptyList())
+    private val problems = mutableListOf<String>()
+    private val excused = mutableListOf<LongRange>()
+
+    private val wallAtStart = System.currentTimeMillis()
+    private val nanoAtStart = System.nanoTime()
+    private fun nanoAtWall(wallMs: Long) = nanoAtStart + (wallMs - wallAtStart) * 1_000_000
+    private fun wallAtNano(ns: Long) = wallAtStart + (ns - nanoAtStart) / 1_000_000
+
+    private lateinit var activity: ActivityScenario<ScenarioActivity>
+    private lateinit var controller: GaplessController
+    private var config = scenario.config
+
+    fun run(): Run = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        controller = GaplessController(scope)
+        scope.launch {
+            controller.events.collect { event ->
+                recorder.event(event)
+                events.value += event
+            }
+        }
+        activity = ActivityScenario.launch(ScenarioActivity::class.java)
+        val displays = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(DisplayManager::class.java)
+        val modeListener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId == Display.DEFAULT_DISPLAY) recordMode(displays)
+            }
+        }
+        val pssBefore: Long
+        val pssAfter: Long
+        try {
+            show()
+            recordMode(displays)
+            displays.registerDisplayListener(modeListener, Handler(Looper.getMainLooper()))
+            withContext(Dispatchers.Main) { recorder.start() }
+            // Let the window settle before anything plays.
+            delay(SETTLE_MS)
+            pssBefore = Debug.getPss()
+
+            val audio = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(AudioManager::class.java)
+            val listening = scope.launch {
+                while (true) {
+                    recorder.sound(audio.activePlaybackConfigurations.isNotEmpty())
+                    delay(SOUND_EVERY_MS)
+                }
+            }
+            val actions = scope.launch {
+                var at = 0L
+                for ((time, action) in scenario.actions) {
+                    delay(time - at)
+                    at = time
+                    act(action)
+                }
+            }
+            if (scenario.steps.isNotEmpty()) {
+                driveSteps()
+            } else {
+                scenario.layers.mapIndexed { layer, assets ->
+                    scope.launch {
+                        delay(layer * scenario.staggerMs)
+                        drive(layer, assets)
+                    }
+                }.joinAll()
+            }
+            actions.cancel()
+            listening.cancel()
+            delay(TAIL_MS)
+            withContext(Dispatchers.Main) { recorder.stop() }
+            pssAfter = Debug.getPss()
+        } finally {
+            displays.unregisterDisplayListener(modeListener)
+            controller.close()
+            scope.cancel()
+            activity.close()
+        }
+        delay(CLOSE_MS)
+        Run(recorder, ::nanoAtWall, pssBefore, pssAfter, problems.toList(), excused.toList(), recorder.decodersOpen.get())
+    }
+
+    private fun show() {
+        activity.onActivity {
+            it.videoConfig.value = config
+            it.show(controller, recorder, scenario.rotation, scenario.layerKinds)
+        }
+    }
+
+    private fun recordMode(displays: DisplayManager) {
+        val mode = displays.getDisplay(Display.DEFAULT_DISPLAY)?.mode ?: return
+        recorder.mode(mode.physicalWidth, mode.physicalHeight, mode.refreshRate)
+    }
+
+    private suspend fun act(action: Scenario.Action) {
+        recorder.action(action.toString())
+        val from = System.nanoTime()
+        when (action) {
+            is Scenario.Action.Config -> {
+                config = action.config
+                activity.onActivity { it.videoConfig.value = config }
+            }
+            is Scenario.Action.Background -> {
+                withContext(Dispatchers.IO) { activity.moveToState(Lifecycle.State.CREATED) }
+                delay(action.ms)
+                withContext(Dispatchers.IO) { activity.moveToState(Lifecycle.State.RESUMED) }
+                excused += from..System.nanoTime() + RECOVER_MS * 1_000_000
+            }
+            Scenario.Action.Recreate -> {
+                withContext(Dispatchers.IO) { activity.recreate() }
+                show()
+                excused += from..System.nanoTime() + RECOVER_MS * 1_000_000
+            }
+            is Scenario.Action.TrimMemory -> withContext(Dispatchers.IO) {
+                val instrumentation = InstrumentationRegistry.getInstrumentation()
+                val pkg = instrumentation.targetContext.packageName
+                instrumentation.uiAutomation.executeShellCommand("am send-trim-memory $pkg ${action.level}").close()
+            }
+        }
+    }
+
+    private fun isExcused(ns: Long) = excused.any { ns in it }
+
+    private suspend fun drive(layer: Int, assets: List<GaplessAsset>) {
+        var current = assets.first()
+        recorder.play(layer, current.id, System.nanoTime())
+        var mark = events.value.size
+        controller.start(current)
+        var startedAt = awaitStart(current, STARTUP_MS, mark) ?: run {
+            if (!failing(current)) problems += "${current.id} never started"
+            System.nanoTime()
+        }
+        for (next in assets.drop(1)) {
+            if (scenario.staged) controller.prepareNext(next)
+            val playFor = (Media.playsFor(current) * scenario.cutAt).toLong()
+            val due = startedAt + playFor * 1_000_000
+            if (scenario.synced) {
+                // Played ahead of time, with the time it is to start at.
+                delay(((due - System.nanoTime()) / 1_000_000 - SYNC_AHEAD_MS).coerceAtLeast(0))
+                recorder.play(layer, next.id, due)
+                mark = events.value.size
+                controller.play(next, wallAtNano(due))
+            } else {
+                delay(((due - System.nanoTime()) / 1_000_000).coerceAtLeast(0))
+                recorder.play(layer, next.id, System.nanoTime())
+                mark = events.value.size
+                controller.play(next)
+            }
+            val playedAt = System.nanoTime()
+            startedAt = awaitStart(next, CUT_TIMEOUT_MS + if (scenario.synced) SYNC_AHEAD_MS else 0, mark) ?: run {
+                if (!failing(next) && !isExcused(playedAt)) problems += "${next.id} didn't start within $CUT_TIMEOUT_MS ms of being due"
+                System.nanoTime()
+            }
+            current = next
+        }
+        // The last one plays to its end.
+        val end = startedAt + Media.playsFor(current) * 1_000_000
+        delay(((end - System.nanoTime()) / 1_000_000).coerceAtLeast(0))
+    }
+
+    /** Plays [Scenario.steps] in turn, each a whole-screen layout given in one play(). */
+    private suspend fun driveSteps() {
+        val seen = HashSet<String>()
+        for ((i, step) in scenario.steps.withIndex()) {
+            if (i > 0) delay(scenario.stepMs - STAGE_AHEAD_MS)
+            controller.prepareNext(step)
+            delay(STAGE_AHEAD_MS)
+            val fresh = step.filter { seen.add(it.id) }
+            val now = System.nanoTime()
+            fresh.forEach { recorder.play(it.layer, it.id, now) }
+            val mark = events.value.size
+            controller.play(step)
+            for (asset in fresh) {
+                if (awaitStart(asset, CUT_TIMEOUT_MS, mark) == null && !failing(asset)) problems += "${asset.id} didn't start within $CUT_TIMEOUT_MS ms of its layout"
+            }
+        }
+        delay(scenario.stepMs)
+    }
+
+    private fun failing(asset: GaplessAsset) = asset.id.substringBefore('#') in scenario.failing
+
+    /**
+     * The [System.nanoTime] [asset] started at, by its [GaplessEvent.Started], or null if it
+     * failed or didn't start within [timeoutMs]. Only events from index [from] count, taken just
+     * before the asset was played: a preload error from staging is no outcome of the play() that
+     * loads the asset again.
+     */
+    private suspend fun awaitStart(asset: GaplessAsset, timeoutMs: Long, from: Int): Long? {
+        val outcome = withTimeoutOrNull(timeoutMs) {
+            events.first { all -> all.drop(from).any { it.isOutcomeOf(asset) } }.drop(from).first { it.isOutcomeOf(asset) }
+        }
+        return (outcome as? GaplessEvent.Started)?.let { nanoAtWall(it.timestamp) }
+    }
+
+    private fun GaplessEvent.isOutcomeOf(asset: GaplessAsset) = when (this) {
+        is GaplessEvent.Started -> this.asset.id == asset.id
+        is GaplessEvent.PlaybackError -> this.asset.id == asset.id
+        is GaplessEvent.PreloadError -> this.asset.id == asset.id
+        else -> false
+    }
+
+    private companion object {
+        const val SETTLE_MS = 1_500L
+        const val SOUND_EVERY_MS = 100L
+        const val TAIL_MS = 1_000L
+        const val CLOSE_MS = 1_000L
+        const val STARTUP_MS = 15_000L
+        const val CUT_TIMEOUT_MS = 8_000L
+        /** How long after the app is back, or rebuilt, it has to be playing again. */
+        const val RECOVER_MS = 3_000L
+        /** How early a synced play() is given its start time. */
+        const val SYNC_AHEAD_MS = 1_500L
+        /** How early a layout is staged before it is played. */
+        const val STAGE_AHEAD_MS = 1_500L
+    }
+}

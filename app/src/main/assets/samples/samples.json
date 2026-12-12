@@ -560,6 +560,26 @@
       "broken": true
     },
     {
+      "id": "broken_audio_only_m4a",
+      "mimeType": "video/mp4",
+      "width": 1920,
+      "height": 1080,
+      "durationMs": 5000,
+      "note": "Five seconds of a tone, AAC with no video track, given as a video",
+      "broken": true,
+      "uri": "file:///android_asset/samples/broken_audio_only_m4a.m4a"
+    },
+    {
+      "id": "broken_audio_only_mp3",
+      "mimeType": "video/mp4",
+      "width": 1920,
+      "height": 1080,
+      "durationMs": 5000,
+      "note": "Five seconds of a tone, an MP3 with no video track, given as a video",
+      "broken": true,
+      "uri": "file:///android_asset/samples/broken_audio_only_mp3.mp3"
+    },
+    {
       "id": "broken_hung_web",
       "mimeType": "text/html",
       "durationMs": 6000,
@@ -784,6 +804,8 @@
       "web_amazon",
       "web_youtube_embed",
       "web_script_check",
+      "web_sound",
+      "web_sound_muted",
       "web_ready_8s",
       "web_ready_never",
       "web_viewport_check",
@@ -818,6 +840,10 @@
       "h264_1080p30",
       "broken_unreachable_web",
       "h264_1080p30",
+      "broken_audio_only_m4a",
+      "h264_1080p30",
+      "broken_audio_only_mp3",
+      "h264_1080p30",
       "broken_hung_web",
       "h264_1080p30",
       "broken_hevc_444",
@@ -840,6 +866,8 @@
       "broken_video_as_image",
       "broken_missing_web",
       "broken_unreachable_web",
+      "broken_audio_only_m4a",
+      "broken_audio_only_mp3",
       "broken_hung_web",
       "broken_hevc_444",
       "broken_hevc_4320p"

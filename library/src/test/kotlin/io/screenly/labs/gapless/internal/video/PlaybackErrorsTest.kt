@@ -104,6 +104,15 @@ class PlaybackErrorsTest {
         assertEquals("No decoder on this device can play the video (video/avc avc1.640033)", none.unsupportedVideoMessage(beyondCapabilities = true))
     }
 
+    @Test
+    fun `a file with sound and no video is refused, and one whose tracks aren't known yet is not`() {
+        val mp3 = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_MPEG).build()
+        val audioOnly = Tracks(listOf(Tracks.Group(TrackGroup(mp3), false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true))))
+        assertEquals(NO_VIDEO_TRACK, audioOnly.unsupportedVideoMessage())
+        assertEquals(NO_VIDEO_TRACK, audioOnly.unsupportedVideoMessage(beyondCapabilities = true))
+        assertNull(Tracks.EMPTY.unsupportedVideoMessage())
+    }
+
     private fun rendererError(code: Int, support: Int) = ExoPlaybackException.createForRenderer(
         IllegalStateException("codec"), "video", 0, uhdAvc, support, false, code,
     )

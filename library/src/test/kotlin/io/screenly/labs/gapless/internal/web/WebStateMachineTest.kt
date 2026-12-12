@@ -332,6 +332,16 @@ class WebStateMachineTest {
         return board
     }
 
+    /** Puts the current views in a window, so the loads posted to them run. */
+    private fun attachViews() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        activity.setContentView(android.widget.FrameLayout(activity).apply {
+            addView(machine.renderState.webViewA!!)
+            addView(machine.renderState.webViewB!!)
+        })
+        idleMain()
+    }
+
     private fun advance(ms: Long) {
         scope.testScheduler.advanceTimeBy(ms)
         scope.testScheduler.runCurrent()
@@ -776,6 +786,51 @@ class WebStateMachineTest {
         assertNotNull(machine.renderState.webViewB)
         assertNotSame(before.webViewA, machine.renderState.webViewA)
         assertNotSame(before.webViewB, machine.renderState.webViewB)
+    }
+
+    @Test
+    fun `a page staged while a hung page waits to paint goes on a new renderer, and the hung page is reported`() {
+        rendererResponds = false
+        val hung = page("https://example.com/hung")
+        machine.prepare(hung)
+        val before = machine.renderState
+        machine.play(hung)
+        scope.testScheduler.advanceTimeBy(2_000)
+        scope.testScheduler.runCurrent()
+
+        val next = page("https://example.com/next")
+        machine.prepare(next)
+        scope.testScheduler.runCurrent()
+        attachViews()
+
+        assertEquals(listOf(WebStateMachine.RENDERER_HUNG), errors)
+        assertTrue(shown.isEmpty())
+        assertNotSame(before.webViewB, machine.renderState.webViewB)
+        assertEquals(next.url, shadowOf(machine.renderState.webViewB).lastLoadedUrl)
+
+        rendererResponds = true
+        machine.play(next)
+        advancePastPaintTimeout()
+        assertEquals(listOf(next.playbackId), shown)
+    }
+
+    @Test
+    fun `a page staged while a slow page waits to paint is staged in its place`() {
+        val slow = page("https://example.com/slow")
+        machine.prepare(slow)
+        val before = machine.renderState
+        machine.play(slow)
+        scope.testScheduler.advanceTimeBy(2_000)
+        scope.testScheduler.runCurrent()
+
+        val next = page("https://example.com/next")
+        machine.prepare(next)
+        scope.testScheduler.runCurrent()
+        attachViews()
+
+        assertTrue(errors.isEmpty())
+        assertSame(before.webViewB, machine.renderState.webViewB)
+        assertEquals(next.url, shadowOf(machine.renderState.webViewB).lastLoadedUrl)
     }
 
     @Test

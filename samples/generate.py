@@ -459,6 +459,10 @@ def render_broken(out_dir, wanted):
              durationMs=WEB_SECONDS * 1000, note="No such page in the APK"),
         dict(id="broken_unreachable_web", uri="https://unreachable.invalid/", mimeType="text/html",
              durationMs=WEB_SECONDS * 1000, note="A host that never resolves"),
+        video("broken_audio_only_m4a", "broken_audio_only_m4a.m4a",
+              "Five seconds of a tone, AAC with no video track, given as a video", duration=5000),
+        video("broken_audio_only_mp3", "broken_audio_only_mp3.mp3",
+              "Five seconds of a tone, an MP3 with no video track, given as a video", duration=5000),
         dict(id="broken_hung_web", file="broken_hung_web.html", mimeType="text/html",
              durationMs=WEB_SECONDS * 1000,
              note="A script that never returns, so the WebView renderer hangs before it paints"),
@@ -482,6 +486,10 @@ def render_broken(out_dir, wanted):
     make("broken_empty_png", lambda p: open(p, "wb").close())
     make("broken_png_bomb", lambda p: write_png_bomb(p, 20000, 20000))
     make("broken_hung_web", lambda p: open(p, "w").write(HUNG_PAGE))
+    for id, freq, codec in (("broken_audio_only_m4a", 440, "aac"), ("broken_audio_only_mp3", 660, "libmp3lame")):
+        make(id, lambda p, freq=freq, codec=codec: subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+             "-i", f"sine=frequency={freq}:duration=5", "-c:a", codec, "-b:a", "64k", p], check=True))
     return entries
 
 
@@ -697,8 +705,13 @@ def main():
         assets.append(dict(id=site, uri=url, mimeType="text/html",
                            durationMs=WEBSITE_SECONDS * 1000, note=note, **site_extras.get(site, {})))
     # Local pages for the script and readiness features.
+    # web_sound beeps twice a second, to hear whether a page stops when it leaves the screen; it is
+    # hand-written, like web_timer.
+    with open(os.path.join(ROOT, "samples", "web_sound.html")) as fh:
+        sound_page = fh.read()
     for name, page, extra in [
         ("web_script_check", SCRIPT_CHECK_PAGE, dict(javaScript=SCRIPT_CHECK_JS)),
+        ("web_sound", sound_page, {}),
         ("web_ready_8s", ready_page(8, True), dict(waitForPageReady=True)),
         ("web_ready_never", ready_page(0, False), dict(waitForPageReady=True)),
         ("web_viewport_check", VIEWPORT_CHECK_PAGE, {}),
@@ -707,6 +720,10 @@ def main():
             fh.write(page)
         assets.append(dict(id=name, file=name + ".html", mimeType="text/html",
                            durationMs=WEB_SECONDS * 1000, **extra))
+        if name == "web_sound":
+            # The same page with its sound muted by the library.
+            assets.append(dict(id="web_sound_muted", file="web_sound.html", mimeType="text/html",
+                               durationMs=WEB_SECONDS * 1000, muted=True))
     # The same page laid out at 1920x1080 CSS pixels and scaled to the player.
     assets.append(dict(id="web_viewport_1920", file="web_viewport_check.html", mimeType="text/html",
                        width=1920, height=1080, durationMs=WEB_SECONDS * 1000))

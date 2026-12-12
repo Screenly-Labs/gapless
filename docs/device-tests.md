@@ -12,7 +12,7 @@ ANDROID_SERIAL=<device serial> ./gradlew :library:connectedDebugAndroidTest
 
 The whole set takes about two minutes. Without `ANDROID_SERIAL` they run on every connected device at once. Results go to `library/build/outputs/androidTest-results/connected/debug/`, one XML file per device.
 
-Run them after any change to the video engine, the controller or the web layer, and before a release. They complement the checks in `samples/check/`: those measure how long cuts take and look for problems over minutes or hours, while these answer yes or no in seconds.
+Run them after any change to the video engine, the controller or the web layer, and before a release. They answer yes or no in seconds. To measure how well playback goes, frame by frame and against earlier runs, use the device scenarios in `docs/device-scenarios.md`.
 
 ## What they cover
 

@@ -10,6 +10,7 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.screenly.labs.gapless.GaplessVideoConfig
@@ -25,6 +26,8 @@ internal fun defaultExoPlayer(
     config: GaplessVideoConfig,
     requestHeaders: () -> Map<String, String>,
     playbackLooper: Looper,
+    /** Told when each frame released reaches the screen, as (release time, time shown); null not to. */
+    onFrameShown: ((releaseTimeNs: Long, shownNs: Long) -> Unit)? = null,
 ): ExoPlayer =
     ExoPlayer.Builder(context)
         .setPlaybackLooper(playbackLooper)
@@ -39,7 +42,8 @@ internal fun defaultExoPlayer(
             )
         )
         .setRenderersFactory(
-            DefaultRenderersFactory(context).setEnableDecoderFallback(config.enableDecoderFallback)
+            (if (onFrameShown == null) DefaultRenderersFactory(context) else FrameTrackingRenderersFactory(context, onFrameShown))
+                .setEnableDecoderFallback(config.enableDecoderFallback)
         )
         .setLoadControl(
             DefaultLoadControl.Builder()
@@ -88,4 +92,14 @@ internal fun ExoPlayer.setTracksOff(off: Boolean, muted: Boolean) {
         .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, off)
         .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, off || muted)
         .build()
+}
+
+/** Renderers whose video codecs report each frame reaching the screen. */
+@OptIn(UnstableApi::class)
+private class FrameTrackingRenderersFactory(
+    context: Context,
+    private val onFrameShown: (releaseTimeNs: Long, shownNs: Long) -> Unit,
+) : DefaultRenderersFactory(context) {
+    override fun getCodecAdapterFactory(): MediaCodecAdapter.Factory =
+        FrameTrackingCodecFactory(super.getCodecAdapterFactory(), onFrameShown)
 }

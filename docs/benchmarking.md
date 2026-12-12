@@ -22,7 +22,7 @@ adb devices
 
 TCP/IP (replace with your device IP):
 ```bash
-adb connect 192.168.0.244
+adb connect <device-ip>:5555
 adb devices
 ```
 
@@ -43,7 +43,7 @@ library/build/outputs/apk/androidTest/debug/library-debug-androidTest.apk
 adb -s <device-serial> install -r library/build/outputs/apk/androidTest/debug/library-debug-androidTest.apk
 ```
 
-Replace `<device-serial>` with the value from `adb devices` (e.g. `192.168.0.244:5555`).
+Replace `<device-serial>` with the value from `adb devices` (for example `<device-ip>:5555`).
 
 ### 4. Run the benchmarks
 

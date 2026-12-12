@@ -1,0 +1,152 @@
+package io.screenly.labs.gapless.devicetest
+
+import android.media.MediaCodecList
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import androidx.test.platform.app.InstrumentationRegistry
+import io.screenly.labs.gapless.GaplessAsset
+import io.screenly.labs.gapless.GaplessPlacement
+
+/** The sample media the scenarios play, from the sample app's assets. */
+object Media {
+    private const val ROOT = "file:///android_asset/samples/"
+
+    /** A file and what is known about it. [fps] is 0 for an image or a page. */
+    data class Sample(
+        val file: String,
+        val kind: GaplessAsset.Kind,
+        val mime: String,
+        val width: Int = 0,
+        val height: Int = 0,
+        val fps: Int = 0,
+        val durationMs: Long = 0,
+        /** For an animated image: how many times it plays before it completes; null to loop for good. */
+        val loops: Int? = null,
+    )
+
+    private val samples = mapOf(
+        "h264_1080p30" to video("h264_1080p30.mp4", "video/mp4", 1920, 1080, 30),
+        "h264_1080p25" to video("h264_1080p25.mp4", "video/mp4", 1920, 1080, 25),
+        "h264_1080p60" to video("h264_1080p60.mp4", "video/mp4", 1920, 1080, 60),
+        "h264_1080p30_mp3" to video("h264_1080p30_mp3.mp4", "video/mp4", 1920, 1080, 30),
+        "h264_720p30" to video("h264_720p30.mp4", "video/mp4", 1280, 720, 30),
+        "h264_720p30_silent" to video("h264_720p30_noaudio.mp4", "video/mp4", 1280, 720, 30),
+        "h264_portrait" to video("h264_1080x1920p30_portrait.mp4", "video/mp4", 1080, 1920, 30),
+        "hevc_1080p30" to video("hevc_1080p30.mp4", "video/mp4", 1920, 1080, 30),
+        "vp9_1080p30" to video("vp9_1080p30.webm", "video/webm", 1920, 1080, 30),
+        "av1_1080p30" to video("av1_1080p30.mp4", "video/mp4", 1920, 1080, 30),
+        "h264_2160p30" to video("h264_2160p30.mp4", "video/mp4", 3840, 2160, 30),
+        "hevc_2160p30" to video("hevc_2160p30_10bit.mp4", "video/mp4", 3840, 2160, 30),
+        "short_a" to video("short_a_1s.mp4", "video/mp4", 1920, 1080, 30, 1_000),
+        "short_b" to video("short_b_1s.mp4", "video/mp4", 1920, 1080, 30, 1_000),
+        "image_jpg" to Sample("image_1920x1080_jpg.jpg", GaplessAsset.Kind.Image, "image/jpeg", 1920, 1080, durationMs = 3_000),
+        "image_png" to Sample("image_1920x1080_png.png", GaplessAsset.Kind.Image, "image/png", 1920, 1080, durationMs = 3_000),
+        "image_alpha" to image("image_1920x1080_alpha_png.png", "image/png", 1920, 1080),
+        "image_webp" to image("image_1920x1080_webp.webp", "image/webp", 1920, 1080),
+        "image_portrait" to image("image_1080x1920_portrait_jpg.jpg", "image/jpeg", 1080, 1920),
+        "image_4k" to image("image_3840x2160_jpg.jpg", "image/jpeg", 3840, 2160),
+        "image_huge" to image("image_8000x6000_huge_jpg.jpg", "image/jpeg", 8000, 6000),
+        "image_small" to image("image_640x360_small_png.png", "image/png", 640, 360),
+        "image_svg" to image("image_svg.svg", "image/svg+xml", 1920, 1080),
+        // An animation of 1.2 s, looping for good, or played three times and then complete.
+        "gif" to image("image_animated_gif.gif", "image/gif", 640, 360),
+        "gif_3_loops" to Sample("image_animated_gif.gif", GaplessAsset.Kind.Image, "image/gif", 640, 360, durationMs = 6_000, loops = 3),
+        "webp_animated" to image("image_animated_webp.webp", "image/webp", 640, 360),
+        // A page that beeps twice a second.
+        "page_sound" to Sample("web_sound.html", GaplessAsset.Kind.Web, "text/html", durationMs = 4_000),
+        "page_script" to Sample("web_script_check.html", GaplessAsset.Kind.Web, "text/html", durationMs = 4_000),
+        "page_viewport" to Sample("web_viewport_check.html", GaplessAsset.Kind.Web, "text/html", durationMs = 4_000),
+        "page_timer" to Sample("web_timer.html", GaplessAsset.Kind.Web, "text/html", durationMs = 4_000),
+        // A page that stops responding as it loads.
+        "page_hung" to Sample("broken_hung_web.html", GaplessAsset.Kind.Web, "text/html", durationMs = 4_000),
+        // Loading this kills the page's renderer.
+        "page_crash" to Sample("chrome://crash", GaplessAsset.Kind.Web, "text/html", durationMs = 4_000),
+        "broken_garbage" to video("broken_garbage_mp4.mp4", "video/mp4", 1920, 1080, 30),
+        "broken_truncated" to video("broken_truncated_mp4.mp4", "video/mp4", 1920, 1080, 30),
+        "broken_missing" to video("broken_missing_mp4.mp4", "video/mp4", 1920, 1080, 30),
+        // Sound and no video, given as a video.
+        "audio_only_m4a" to video("broken_audio_only_m4a.m4a", "audio/mp4", 1920, 1080, 30, 5_000),
+        "audio_only_mp3" to video("broken_audio_only_mp3.mp3", "audio/mpeg", 1920, 1080, 30, 5_000),
+        // Above what any decoder declares it can play.
+        "broken_8k" to video("broken_hevc_4320p.mp4", "video/mp4", 7680, 4320, 30),
+    )
+
+    private fun image(file: String, mime: String, w: Int, h: Int) = Sample(file, GaplessAsset.Kind.Image, mime, w, h, durationMs = 3_000)
+
+    private fun video(file: String, mime: String, w: Int, h: Int, fps: Int, durationMs: Long = 6_000) =
+        Sample(file, GaplessAsset.Kind.Video, mime, w, h, fps, durationMs)
+
+    fun sample(name: String): Sample = samples.getValue(name)
+
+    /**
+     * The asset for sample [name], with an id of its own ([name]#[n]) so that the same file can be
+     * played several times in a row.
+     */
+    fun asset(
+        name: String,
+        n: Int,
+        layer: Int = 0,
+        placement: GaplessPlacement = GaplessPlacement.Full,
+        volume: Float = 0f,
+        /** Whether the asset says how big the clip is, as an app that knows it would. */
+        sized: Boolean = true,
+        /** How long to play a clip for, when shorter than its file. */
+        durationMs: Long? = null,
+    ): GaplessAsset {
+        val s = sample(name)
+        val id = "$name#$n"
+        val uri = if (s.file.contains("://")) s.file else ROOT + s.file
+        return when (s.kind) {
+            GaplessAsset.Kind.Video -> GaplessAsset.Video(
+                id = id, uri = uri, mimeType = s.mime,
+                width = s.width.takeIf { sized }, height = s.height.takeIf { sized },
+                volume = volume, durationMs = durationMs, layer = layer, placement = placement,
+            )
+            GaplessAsset.Kind.Image -> GaplessAsset.Image(id = id, uri = uri, animationLoops = s.loops, layer = layer, placement = placement)
+            GaplessAsset.Kind.Web -> GaplessAsset.Web(id = id, uri = uri, layer = layer, placement = placement)
+        }
+    }
+
+    /** The sample an asset made by [asset] plays. */
+    fun sampleOf(assetId: String): Sample = sample(assetId.substringBefore('#'))
+
+    /** How long [asset] plays for: its own duration if it has one, otherwise its file's. */
+    fun playsFor(asset: GaplessAsset): Long = (asset as? GaplessAsset.Video)?.durationMs ?: sampleOf(asset.id).durationMs
+
+    /**
+     * Whether a hardware or software decoder declares it can play sample [name]. The file's own
+     * track is asked about, so its profile and level count as well as its size and rate: a decoder
+     * can take 4K at 30 fps and still refuse the file's level, which ExoPlayer then refuses too.
+     */
+    fun canDecode(name: String): Boolean {
+        val s = sample(name)
+        val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+        val track = runCatching {
+            val extractor = MediaExtractor()
+            try {
+                InstrumentationRegistry.getInstrumentation().targetContext.assets.openFd("samples/${s.file}").use {
+                    extractor.setDataSource(it.fileDescriptor, it.startOffset, it.length)
+                }
+                (0 until extractor.trackCount).map(extractor::getTrackFormat)
+                    .firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+            } finally {
+                extractor.release()
+            }
+        }.getOrNull()
+        if (track != null) return codecs.findDecoderForFormat(track) != null
+        // The file couldn't be read (compressed in the APK): fall back to its size and rate.
+        val type = when {
+            name.startsWith("hevc") -> "video/hevc"
+            name.startsWith("vp9") -> "video/x-vnd.on2.vp9"
+            name.startsWith("av1") -> "video/av01"
+            else -> "video/avc"
+        }
+        return codecs.codecInfos.any { info ->
+            !info.isEncoder && info.supportedTypes.any { it.equals(type, ignoreCase = true) } &&
+                runCatching {
+                    info.getCapabilitiesForType(type).videoCapabilities
+                        ?.areSizeAndRateSupported(s.width, s.height, s.fps.toDouble()) == true
+                }.getOrDefault(false)
+        }
+    }
+}

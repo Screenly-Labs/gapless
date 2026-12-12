@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.TextureView
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
@@ -20,6 +21,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlaybackException
+import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import io.screenly.labs.gapless.GaplessVideoConfig
@@ -73,12 +75,15 @@ internal class DualVideoStateMachine(
     surfaceView: Boolean = false,
     /** Limits decoders for clips above 1080p across the layers; null for no limit. */
     private val largeGuard: LargeVideoGuard? = null,
+    /** Where to report frames, cuts and decoders, for measuring playback; null for nowhere. */
+    private val diagnostics: LayerProbe? = null,
     /**
      * Creates each slot's player; tests substitute a scripted one. The last argument gives the
      * headers to send with every request the player makes, read as each request is opened, and
      * the looper is the one the player does its playback work on.
      */
-    private val createExoPlayer: (Context, GaplessVideoConfig, () -> Map<String, String>, Looper) -> ExoPlayer = ::defaultExoPlayer,
+    private val createExoPlayer: (Context, GaplessVideoConfig, () -> Map<String, String>, Looper) -> ExoPlayer =
+        { c, cfg, headers, looper -> defaultExoPlayer(c, cfg, headers, looper, diagnostics?.let { it::frameShown }) },
 ) {
 
     // --- The slots ---
@@ -218,9 +223,16 @@ internal class DualVideoStateMachine(
 
     private val onLargeTaken: () -> Unit = { holdBackLarge() }
 
+    /** This engine's watch of the frames its TextureViews draw, for [diagnostics]. */
+    private var textureWatch: Any? = null
+
     init {
         players.forEachIndexed { slot, p -> surfaces.onPlayerBuilt(slot, p) }
         largeGuard?.addListener(onLargeTaken)
+        // On TextureViews the frames drawn can be read from the view on screen.
+        if (diagnostics != null && !surfaces.shared) {
+            textureWatch = diagnostics.watchTextures { surfaces.views[surfaces.shownOn(renderState.activeSlot)] as? TextureView }
+        }
     }
 
     // --- What the layer sees ---
@@ -397,6 +409,7 @@ internal class DualVideoStateMachine(
         slotGeneration[slot]++
         retries.reset(slot)
         items[slot] = item
+        countFrom(slot)
         deferred[slot] = false
         holding[slot] = false
         leases.release(slot)
@@ -543,6 +556,7 @@ internal class DualVideoStateMachine(
 
     fun play(item: PlaybackItem.Video) {
         if (playedOnto?.playbackId == item.playbackId && !retired) {
+            diagnostics?.cut(item.playbackId, LayerProbe.Cut.Queued)
             playedOnto = null
             expectQueuedStart(currentSlot, item)
             return
@@ -598,6 +612,7 @@ internal class DualVideoStateMachine(
             return
         }
 
+        diagnostics?.cut(item.playbackId, LayerProbe.Cut.Seamless)
         leases.acquire(target, playing = true) // the staged clip's decoder can't be taken any more
         pendingFlip = -1
         renderState = renderState.copy(activeSlot = target, blankSlot = -1)
@@ -616,6 +631,7 @@ internal class DualVideoStateMachine(
         val p = players[slot]
         queuedPlayed = true
         val remaining = if (p.duration == C.TIME_UNSET) Long.MAX_VALUE else p.duration - p.currentPosition
+        queued?.let { diagnostics?.cut(it.playbackId, if (remaining <= QUEUE_WAIT_MS) LayerProbe.Cut.Queued else LayerProbe.Cut.Seek) }
         if (remaining <= QUEUE_WAIT_MS) {
             p.playWhenReady = true
             return
@@ -650,12 +666,14 @@ internal class DualVideoStateMachine(
         queuedPlayed = false
         // The clip before reached its end, unless it was cut short.
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) onPlaybackEnded(slot)
+        reportCounts(slot)
         val p = players[slot]
         // The clip that ended is done with.
         if (p.currentMediaItemIndex > 0) p.removeMediaItems(0, p.currentMediaItemIndex)
         slotGeneration[slot]++
         retries.reset(slot)
         items[slot] = item
+        countFrom(slot)
         p.volume = item.volume
         large[slot] = LargeVideoGuard.isLarge(item.sizeHint)
         syncLarge(slot)
@@ -680,6 +698,7 @@ internal class DualVideoStateMachine(
     private fun hardCut(from: Int, to: Int, item: PlaybackItem.Video, replacesClip: Boolean) {
         // One line per hard cut, read by samples/soak/report.py.
         Log.i(VIDEO_TAG, "Slot $to (${item.assetId}): hard cut: ${hardCutReason[to] ?: "unknown"}")
+        diagnostics?.cut(item.playbackId, LayerProbe.Cut.Hard, hardCutReason[to] ?: "unknown")
         hardCutReason[to] = null
         deferred[to] = false
         sizing[to] = false
@@ -833,6 +852,7 @@ internal class DualVideoStateMachine(
      * brings its own layout.
      */
     private fun clearSlot(slot: Int, keepFrame: Boolean) {
+        reportCounts(slot)
         if (slot == currentSlot) {
             queued = null
             queuedPlayed = false
@@ -947,6 +967,9 @@ internal class DualVideoStateMachine(
     }
 
     fun release() {
+        reportCounts(0)
+        reportCounts(1)
+        diagnostics?.stop(textureWatch)
         released = true
         handler.removeCallbacksAndMessages(null)
         largeGuard?.removeListener(onLargeTaken)
@@ -1226,6 +1249,47 @@ internal class DualVideoStateMachine(
         renderState = if (slot == 0) renderState.copy(framingA = framing) else renderState.copy(framingB = framing)
     }
 
+    // --- Diagnostics ---
+
+    /** The decoder counters each slot's clip started from, and the counters they were read from. */
+    private val countsFrom = Array(2) { IntArray(3) }
+    private val countsOf = arrayOfNulls<DecoderCounters>(2)
+
+    /** Whether each slot's clip has counts still to report. */
+    private val countsDue = BooleanArray(2)
+
+    /** The clip now in [slot] counts frames from here. */
+    private fun countFrom(slot: Int) {
+        if (diagnostics == null) return
+        val counters = players[slot].videoDecoderCounters
+        counters?.ensureUpdated()
+        countsOf[slot] = counters
+        countsDue[slot] = true
+        countsFrom[slot][0] = counters?.renderedOutputBufferCount ?: 0
+        countsFrom[slot][1] = counters?.droppedBufferCount ?: 0
+        countsFrom[slot][2] = counters?.skippedOutputBufferCount ?: 0
+    }
+
+    /** Reports the decoder's counts for the clip in [slot], which is leaving it. */
+    private fun reportCounts(slot: Int) {
+        val probe = diagnostics ?: return
+        if (!countsDue[slot]) return
+        countsDue[slot] = false
+        val id = items[slot]?.playbackId ?: return
+        val counters = players[slot].videoDecoderCounters ?: return
+        counters.ensureUpdated()
+        // Counters made since the clip was loaded start from zero.
+        val from = if (counters === countsOf[slot]) countsFrom[slot] else IntArray(3)
+        probe.frameCounts(
+            id,
+            rendered = counters.renderedOutputBufferCount - from[0],
+            dropped = counters.droppedBufferCount - from[1],
+            skipped = counters.skippedOutputBufferCount - from[2],
+            maxConsecutiveDropped = counters.maxConsecutiveDroppedBufferCount,
+        )
+        countsOf[slot] = null
+    }
+
     // --- Building players ---
 
     /** Puts a new player in [slot]; the caller has released the old one. */
@@ -1241,8 +1305,9 @@ internal class DualVideoStateMachine(
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 repeatMode = Player.REPEAT_MODE_OFF
                 // Runs on the playback thread for every frame.
-                setVideoFrameMetadataListener { _, _, _, _ ->
+                setVideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, _, _ ->
                     lastFrameAt[slot].set(SystemClock.elapsedRealtime())
+                    diagnostics?.frameReleased(items[slot]?.playbackId, presentationTimeUs, releaseTimeNs)
                     if (!surfaces.takeStill(slot)) starts.onFrame(slot)
                 }
                 // When decoders come and go, for the first-frame check and a shared surface. A
@@ -1255,12 +1320,14 @@ internal class DualVideoStateMachine(
                         initializationDurationMs: Long,
                     ) {
                         if (players[slot] !== this@apply) return
+                        diagnostics?.decoder(decoderName, opened = true, initializationDurationMs)
                         decoderOpenedAt[slot] = SystemClock.elapsedRealtime()
                         if (surfaces.shared) surfaces.onDecoderInitialized(slot, decoderName)
                     }
 
                     override fun onVideoDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
                         if (players[slot] !== this@apply) return
+                        diagnostics?.decoder(decoderName, opened = false, 0L)
                         decoderOpenedAt[slot] = 0L
                         if (surfaces.shared) surfaces.onDecoderReleased(slot)
                     }
