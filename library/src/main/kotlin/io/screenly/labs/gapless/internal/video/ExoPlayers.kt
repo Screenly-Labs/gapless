@@ -42,7 +42,7 @@ internal fun defaultExoPlayer(
             )
         )
         .setRenderersFactory(
-            (if (onFrameShown == null) DefaultRenderersFactory(context) else FrameTrackingRenderersFactory(context, onFrameShown))
+            FrameTrackingRenderersFactory(context, onFrameShown)
                 .setEnableDecoderFallback(config.enableDecoderFallback)
         )
         .setLoadControl(
@@ -94,11 +94,11 @@ internal fun ExoPlayer.setTracksOff(off: Boolean, muted: Boolean) {
         .build()
 }
 
-/** Renderers whose video codecs report each frame reaching the screen. */
+/** Renderers whose video codecs report each frame reaching the screen, given [onFrameShown]. */
 @OptIn(UnstableApi::class)
 private class FrameTrackingRenderersFactory(
     context: Context,
-    private val onFrameShown: (releaseTimeNs: Long, shownNs: Long) -> Unit,
+    private val onFrameShown: ((releaseTimeNs: Long, shownNs: Long) -> Unit)?,
 ) : DefaultRenderersFactory(context) {
     override fun getCodecAdapterFactory(): MediaCodecAdapter.Factory =
         FrameTrackingCodecFactory(super.getCodecAdapterFactory(), onFrameShown)
