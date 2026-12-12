@@ -5,7 +5,8 @@
 #   samples/check/record.sh [seconds]      # the app must already be playing
 #
 # Default 30 seconds, at most 180. Needs ffmpeg. Writes record-<date>/screen.mp4 and one
-# cut-NN.png per scene change: twelve frames, from four before the change to seven after.
+# cut-NN.png per scene change: twelve frames, from four before the change to seven after. Then
+# scans every frame for green or black (frames.py), which a decoder can show at a cut.
 #
 # Recording loads the device. One with little memory can kill the app while it records (a Fire TV
 # Stick 4K does), and then the recording says nothing about the library: check that the app is
@@ -42,3 +43,4 @@ for t in $cuts; do
         "$OUT/cut-$(printf %02d $n).png"
 done
 echo "$n cuts in $OUT/"
+python3 "$(dirname "$0")/frames.py" "$OUT/screen.mp4"
