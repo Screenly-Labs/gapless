@@ -12,6 +12,8 @@ android {
     defaultConfig {
         minSdk = libs.versions.minSdk.get().toInt()
         consumerProguardFiles("consumer-rules.pro")
+        // On-device tests: ./gradlew :library:connectedDebugAndroidTest. See docs/device-tests.md.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildFeatures {
@@ -78,6 +80,8 @@ dependencies {
 
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.activity.compose)
 
     robolectricRuntime(libs.robolectric.android.all) { isTransitive = false }
 }
