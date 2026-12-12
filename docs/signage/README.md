@@ -1,6 +1,6 @@
 # Building a signage player with gapless
 
-These pages are for people, and AI agents, building a digital signage player on top of gapless. The README is the API reference; this is what we've learned from running the library on real TVs, sticks and boxes about how to use it well. Each page states what was measured and on what, so you can tell a rule from an observation.
+These pages are for people, and AI agents, building a digital signage player on top of gapless. Working on the library itself? See [docs/development](../development/README.md). The README is the API reference; this is what we've learned from running the library on real TVs, sticks and boxes about how to use it well. Each page states what was measured and on what, so you can tell a rule from an observation.
 
 - [What gapless does, and what your player does](responsibilities.md): where the line between library and app sits, and why.
 - [Choosing a configuration](configuration.md): TextureView or SurfaceView, decoder limits, hard cuts, decoder reuse, with a starting config for each kind of device.
