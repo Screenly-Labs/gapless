@@ -143,6 +143,22 @@ class DualVideoStateMachineTest {
     }
 
     @Test
+    fun `a staged file with sound and no video is refused at once, not retried`() {
+        start()
+        playFirst(video("a"))
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+        val prepares = pb.prepares
+
+        pb.tracks(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_MPEG).build())
+        assertEquals(listOf("b"), preloadErrors)
+        idle(2_000)
+        assertEquals(prepares, pb.prepares)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
     fun `damaged media gets one retry on a new player`() {
         start()
         playFirst(video("a"))
@@ -2223,9 +2239,9 @@ class DualVideoStateMachineTest {
             listener.onTracksChanged(Tracks(listOf(group)))
         }
 
-        /** The player lists its tracks: [video], and [audio] if given. */
-        fun tracks(video: Format, audio: Format? = null) {
-            val groups = listOfNotNull(video, audio).map {
+        /** The player lists its tracks: [formats], one group each. */
+        fun tracks(vararg formats: Format) {
+            val groups = formats.map {
                 Tracks.Group(TrackGroup(it), false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false))
             }
             listener.onTracksChanged(Tracks(groups))

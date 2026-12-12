@@ -101,9 +101,12 @@ internal fun isDecoderResourceError(errorCode: Int): Boolean =
  * A video beyond what its decoder declares it can play (its size, frame rate or profile) counts as
  * unsupported too unless [beyondCapabilities] allows it. ExoPlayer plays such a video by default,
  * and the decoder may manage a clip or two before it fails to open or hangs.
+ *
+ * So does a file with sound and no video, such as an MP3 given as a video: it would play over a
+ * blank layer, and with no frame to draw it would never count as ready or started on time.
  */
 internal fun Tracks.unsupportedVideoMessage(beyondCapabilities: Boolean = false): String? {
-    if (!containsType(C.TRACK_TYPE_VIDEO)) return null
+    if (!containsType(C.TRACK_TYPE_VIDEO)) return if (containsType(C.TRACK_TYPE_AUDIO)) NO_VIDEO_TRACK else null
     if (isTypeSupported(C.TRACK_TYPE_VIDEO, /* allowExceedsCapabilities = */ beyondCapabilities)) return null
     val format = groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }?.takeIf { it.length > 0 }?.getTrackFormat(0)
     val codec = listOfNotNull(format?.sampleMimeType, format?.codecs).joinToString(" ").ifEmpty { "unknown format" }
@@ -112,6 +115,8 @@ internal fun Tracks.unsupportedVideoMessage(beyondCapabilities: Boolean = false)
     }
     return "No decoder on this device can play the video ($codec)"
 }
+
+internal const val NO_VIDEO_TRACK = "The file has sound but no video track: only video, images and pages can be played"
 
 private fun describe(codec: String, format: Format?): String = buildString {
     append(codec)
