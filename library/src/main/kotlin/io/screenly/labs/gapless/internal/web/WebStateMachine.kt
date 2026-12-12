@@ -118,6 +118,8 @@ internal class WebStateMachine(
 
     private var pendingItem: PlaybackItem.Web? = null
     private var transitionJob: Job? = null
+    /** Checks the renderer of a page a play() gave up waiting for, before staging over it; see [prepare]. */
+    private var prepareJob: Job? = null
     private var refreshJob: Job? = null
     private var commitDeferred: CompletableDeferred<Unit>? = null
 
@@ -302,7 +304,10 @@ internal class WebStateMachine(
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     fun prepare(item: PlaybackItem.Web) {
+        // A play() still waiting for its page to paint, in the slot this page is about to take.
+        val abandoned = awaitingSwap
         transitionJob?.cancel()
+        prepareJob?.cancel()
         // The page on screen goes on refreshing while the next one is staged. A refresh that is
         // loading right now gives the hidden slot up and waits for its next turn.
         if (isRefreshing) restartRefreshLoop()
@@ -314,10 +319,24 @@ internal class WebStateMachine(
             return
         }
 
+        pendingItem = item
+        if (abandoned) {
+            // That page never showed and the app has moved on. Its renderer may have hung, and so
+            // would this page in it, so check it as play() would have. Both slots share the
+            // renderer: a hung one is replaced, and the page play() waited for is reported.
+            val slot = inactiveSlot
+            prepareJob = scope.launch {
+                if (!onPaintTimeout(slot)) onError?.invoke(RENDERER_HUNG)
+                if (pendingItem === item) load(item)
+            }
+            return
+        }
+        load(item)
+    }
+
+    private fun load(item: PlaybackItem.Web) {
         commitDeferred = CompletableDeferred()
         pageCommitted = false
-        pendingItem = item
-
         val targetView = inactiveWebView ?: return
         logDebug("prepare(): Preloading URL into ${targetView.slotName()} -> ${item.url}")
         targetView.loadPage(item)
@@ -325,6 +344,7 @@ internal class WebStateMachine(
 
     fun play(item: PlaybackItem.Web) {
         transitionJob?.cancel()
+        prepareJob?.cancel()
         refreshJob?.cancel()
         isRefreshing = false
 
@@ -490,6 +510,7 @@ internal class WebStateMachine(
     fun clear() {
         logDebug("clear(): Blanking both slots and resetting state.")
         transitionJob?.cancel()
+        prepareJob?.cancel()
         refreshJob?.cancel()
         commitDeferred?.cancel()
         isRefreshing = false
@@ -506,6 +527,7 @@ internal class WebStateMachine(
     fun release() {
         logDebug("release(): Destroying WebViews to free memory.")
         transitionJob?.cancel()
+        prepareJob?.cancel()
         refreshJob?.cancel()
         commitDeferred?.cancel()
         clear()
