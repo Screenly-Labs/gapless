@@ -62,6 +62,7 @@ object Media {
         "page_script" to Sample("web_script_check.html", GaplessAsset.Kind.Web, "text/html", durationMs = 4_000),
         "page_viewport" to Sample("web_viewport_check.html", GaplessAsset.Kind.Web, "text/html", durationMs = 4_000),
         "page_timer" to Sample("web_timer.html", GaplessAsset.Kind.Web, "text/html", durationMs = 4_000),
+        "page_video" to Sample("web_video.html", GaplessAsset.Kind.Web, "text/html", durationMs = 16_000),
         // A page that stops responding as it loads.
         "page_hung" to Sample("broken_hung_web.html", GaplessAsset.Kind.Web, "text/html", durationMs = 4_000),
         // Loading this kills the page's renderer.

@@ -64,6 +64,7 @@ The scenarios also run as ordinary instrumented tests (`./gradlew :devicetest:co
 | Scenario | Plays | Must |
 | --- | --- | --- |
 | `layers_texture`, `layers_surface` | two layers side by side, each with its own clips | |
+| `page_video_under_texture` | a page playing its own video, with an image above part of it in the next layer; screenshots every 800 ms | keep the image unchanged in every screenshot while the page's video moves: a page that hands its video to the hardware video plane can draw over the layers above it |
 | `layers_budget_texture`, `layers_budget_surface` | the same with `maxVideoDecoders = 2` | |
 | `layers_reject_texture` | two layers, one decoder, `rejectOverDecoderLimit` | refuse the second layer's clips with `DecoderLimitReached` |
 | `strip_texture`, `strip_surface` | video above a strip of pages on a layer that may only show pages and images | refuse the video sent to the strip, and open no decoder there |

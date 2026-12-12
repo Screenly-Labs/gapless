@@ -18,6 +18,9 @@ import kotlin.math.max
 @OptIn(GaplessDiagnosticsApi::class)
 class Analysis(private val scenario: Scenario, private val run: ScenarioRunner.Run) {
 
+    /** The coarse pictures taken by screenshot actions, with their labels, in order. */
+    val screens: List<Pair<String, IntArray>> get() = run.screens
+
     data class Clip(
         val layer: Int,
         val assetId: String,

@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video in a page</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  video { width: 100vw; height: 100vh; object-fit: cover; display: block; }
+</style>
+</head>
+<body>
+<!-- A video played by the page itself, to check that it stays beneath layers drawn above the page. -->
+<video src="h264_1080p30.mp4" autoplay muted loop playsinline></video>
+</body>
+</html>

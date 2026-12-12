@@ -713,9 +713,14 @@ def main():
     # hand-written, like web_timer.
     with open(os.path.join(ROOT, "samples", "web_sound.html")) as fh:
         sound_page = fh.read()
+    # web_video plays a clip inside the page, to check that a page's own video stays beneath the
+    # layers above it. Hand-written too.
+    with open(os.path.join(ROOT, "samples", "web_video.html")) as fh:
+        video_page = fh.read()
     for name, page, extra in [
         ("web_script_check", SCRIPT_CHECK_PAGE, dict(javaScript=SCRIPT_CHECK_JS)),
         ("web_sound", sound_page, {}),
+        ("web_video", video_page, {}),
         ("web_ready_8s", ready_page(8, True), dict(waitForPageReady=True)),
         ("web_ready_never", ready_page(0, False), dict(waitForPageReady=True)),
         ("web_viewport_check", VIEWPORT_CHECK_PAGE, {}),
