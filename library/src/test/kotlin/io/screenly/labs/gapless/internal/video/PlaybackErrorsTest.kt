@@ -131,4 +131,22 @@ class PlaybackErrorsTest {
         assertFalse(error.exceedsCapabilities())
         assertEquals(ErrorAction.RETRY, classifyError(error))
     }
+
+    @Test
+    fun `an error from an RTSP audio reader is recognised anywhere in the cause chain`() {
+        val fromReader = IllegalArgumentException("ID Header missing").apply {
+            stackTrace = arrayOf(
+                StackTraceElement("com.google.common.base.Preconditions", "checkArgument", null, 1),
+                StackTraceElement("androidx.media3.exoplayer.rtsp.reader.RtpOpusReader", "consume", null, 90),
+            )
+        }
+        val wrapped = PlaybackException("Source error", RuntimeException(fromReader), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+        assertTrue(wrapped.isUnreadableStreamAudio())
+
+        val video = IllegalStateException().apply {
+            stackTrace = arrayOf(StackTraceElement("androidx.media3.exoplayer.rtsp.reader.RtpH264Reader", "consume", null, 1))
+        }
+        assertFalse(PlaybackException("Source error", video, PlaybackException.ERROR_CODE_IO_UNSPECIFIED).isUnreadableStreamAudio())
+        assertFalse(PlaybackException("x", null, PlaybackException.ERROR_CODE_IO_UNSPECIFIED).isUnreadableStreamAudio())
+    }
 }

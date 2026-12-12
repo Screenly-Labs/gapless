@@ -68,6 +68,12 @@ data class Scenario(
 
         /** Tells the app memory is low, the way the system does. */
         data class TrimMemory(val level: String) : Action()
+
+        /**
+         * Takes a screenshot of the whole screen, as the display shows it, and keeps a coarse
+         * picture of [region]: the mean colour of each cell of a 4 by 4 grid over it.
+         */
+        data class Screenshot(val region: GaplessPlacement, val label: String) : Action()
     }
 
     companion object {
@@ -164,6 +170,46 @@ data class Scenario(
         }
 
         /** Layer 1 may only show pages and images, so the video sent to it must be refused, and no decoder opened there. */
+        /** Where the image sits above the page, and the part of it the screenshots look at. */
+        private val corner = GaplessPlacement(0.6f, 0.6f, 0.4f, 0.4f)
+        private val insideCorner = GaplessPlacement(0.65f, 0.65f, 0.3f, 0.3f)
+
+        /** A page playing a video in layer 0, and an image above part of it in layer 1. */
+        private fun pageVideoUnderImage() = listOf(
+            playlist("page_video"),
+            playlist("image_png", layer = 1, placement = corner, durationMs = 16_000),
+        )
+
+        /**
+         * Screenshots of the image and of the page's video, every 800 ms from 7 s in. A page's
+         * video can take several seconds to start.
+         */
+        private val screenshotsOverPage = (0 until 8).flatMap { i ->
+            val at = 7_000L + i * 800
+            listOf(
+                at to Action.Screenshot(insideCorner, "corner"),
+                // The sample clip's running timer, left of the image.
+                at + 100 to Action.Screenshot(GaplessPlacement(0.1f, 0.38f, 0.45f, 0.25f), "video"),
+            )
+        }
+
+        /**
+         * The image above the page must look the same in every screenshot, while the page's video
+         * moves. A video that a page hands to the hardware video plane can draw over everything.
+         */
+        private val imageStaysAbovePage: (Analysis) -> List<String> = { a ->
+            fun differ(p: IntArray, q: IntArray) = p.indices.any { i ->
+                (0..2).any { c -> kotlin.math.abs(((p[i] shr (8 * c)) and 0xff) - ((q[i] shr (8 * c)) and 0xff)) > 24 }
+            }
+            val corners = a.screens.filter { it.first == "corner" }.map { it.second }
+            val videos = a.screens.filter { it.first == "video" }.map { it.second }
+            buildList {
+                if (corners.size < 2 || videos.size < 2) add("only ${corners.size} screenshots of the image and ${videos.size} of the page")
+                if (videos.zipWithNext().none { (p, q) -> differ(p, q) }) add("the page's video didn't move between screenshots, so they say nothing")
+                if (corners.zipWithNext().any { (p, q) -> differ(p, q) }) add("the image above the page changed between screenshots: the page's video drew over it")
+            }
+        }
+
         private val refusedOnStrip: (Analysis) -> List<String> = { a ->
             buildList {
                 if (a.errorsFor("h264_720p30").isEmpty()) add("the video sent to the page-only layer wasn't refused")
@@ -292,6 +338,8 @@ data class Scenario(
             // Two layers side by side, each with its own schedule.
             Scenario("layers_texture", texture, sideBySide("h264_1080p30", "hevc_1080p30"), needs = setOf("hevc_1080p30")),
             Scenario("layers_surface", surface, sideBySide("h264_1080p30", "hevc_1080p30"), needs = setOf("hevc_1080p30")),
+            // A page's own video must stay beneath an image in the layer above.
+            Scenario("page_video_under_texture", texture, pageVideoUnderImage(), actions = screenshotsOverPage, check = imageStaysAbovePage),
             // Two layers sharing two decoders: staged clips lose theirs to the other layer and cut hard.
             Scenario("layers_budget_texture", texture.copy(maxVideoDecoders = 2), sideBySide("h264_1080p30", "hevc_1080p30"), needs = setOf("hevc_1080p30")),
             Scenario("layers_budget_surface", surface.copy(maxVideoDecoders = 2), sideBySide("h264_1080p30", "hevc_1080p30"), needs = setOf("hevc_1080p30")),

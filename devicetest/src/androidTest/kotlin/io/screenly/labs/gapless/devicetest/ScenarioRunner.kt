@@ -11,6 +11,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import io.screenly.labs.gapless.GaplessAsset
 import io.screenly.labs.gapless.GaplessController
+import io.screenly.labs.gapless.GaplessPlacement
 import io.screenly.labs.gapless.GaplessDiagnosticsApi
 import io.screenly.labs.gapless.GaplessEvent
 import io.screenly.labs.gapless.ExperimentalGaplessApi
@@ -51,6 +52,8 @@ class ScenarioRunner(private val scenario: Scenario) {
         val excused: List<LongRange>,
         /** Decoders still open a second after the player was closed. */
         val decodersLeftOpen: Int,
+        /** The coarse pictures taken by [Scenario.Action.Screenshot], with their labels, in order. */
+        val screens: List<Pair<String, IntArray>> = emptyList(),
     )
 
     private val recorder = Recorder()
@@ -133,7 +136,7 @@ class ScenarioRunner(private val scenario: Scenario) {
             activity.close()
         }
         delay(CLOSE_MS)
-        Run(recorder, ::nanoAtWall, pssBefore, pssAfter, problems.toList(), excused.toList(), recorder.decodersOpen.get())
+        Run(recorder, ::nanoAtWall, pssBefore, pssAfter, problems.toList(), excused.toList(), recorder.decodersOpen.get(), screens.toList())
     }
 
     private fun show() {
@@ -167,6 +170,15 @@ class ScenarioRunner(private val scenario: Scenario) {
                 show()
                 excused += from..System.nanoTime() + RECOVER_MS * 1_000_000
             }
+            is Scenario.Action.Screenshot -> withContext(Dispatchers.IO) {
+                val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+                if (shot == null) {
+                    problems += "couldn't take a screenshot for ${action.label}"
+                } else {
+                    screens += action.label to grid(shot, action.region)
+                    shot.recycle()
+                }
+            }
             is Scenario.Action.TrimMemory -> withContext(Dispatchers.IO) {
                 val instrumentation = InstrumentationRegistry.getInstrumentation()
                 val pkg = instrumentation.targetContext.packageName
@@ -176,6 +188,28 @@ class ScenarioRunner(private val scenario: Scenario) {
     }
 
     private fun isExcused(ns: Long) = excused.any { ns in it }
+
+    private val screens = mutableListOf<Pair<String, IntArray>>()
+
+    /** The mean colour, as packed RGB, of each cell of a 4 by 4 grid over [region] of [shot]. */
+    private fun grid(shot: android.graphics.Bitmap, region: GaplessPlacement): IntArray {
+        val bitmap = if (shot.config == android.graphics.Bitmap.Config.HARDWARE) shot.copy(android.graphics.Bitmap.Config.ARGB_8888, false) else shot
+        val x0 = (region.x * bitmap.width).toInt()
+        val y0 = (region.y * bitmap.height).toInt()
+        val w = (region.width * bitmap.width).toInt().coerceAtLeast(4)
+        val h = (region.height * bitmap.height).toInt().coerceAtLeast(4)
+        return IntArray(16) { cell ->
+            val cx = x0 + (cell % 4) * w / 4
+            val cy = y0 + (cell / 4) * h / 4
+            var r = 0L; var g = 0L; var b = 0L; var n = 0
+            // Every fourth pixel of the cell is plenty for a mean.
+            for (y in cy until (cy + h / 4).coerceAtMost(bitmap.height) step 4) for (x in cx until (cx + w / 4).coerceAtMost(bitmap.width) step 4) {
+                val p = bitmap.getPixel(x, y)
+                r += (p shr 16) and 0xff; g += (p shr 8) and 0xff; b += p and 0xff; n++
+            }
+            if (n == 0) 0 else ((r / n).toInt() shl 16) or ((g / n).toInt() shl 8) or (b / n).toInt()
+        }.also { if (bitmap !== shot) bitmap.recycle() }
+    }
 
     private suspend fun drive(layer: Int, assets: List<GaplessAsset>) {
         var current = assets.first()

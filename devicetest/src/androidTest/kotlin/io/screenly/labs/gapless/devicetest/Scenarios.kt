@@ -80,6 +80,8 @@ class Scenarios {
 
     @Test fun layers_surface() = check("layers_surface")
 
+    @Test fun page_video_under_texture() = check("page_video_under_texture")
+
     @Test fun layers_budget_texture() = check("layers_budget_texture")
 
     @Test fun layers_budget_surface() = check("layers_budget_surface")

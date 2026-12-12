@@ -1093,6 +1093,51 @@ class DualVideoStateMachineTest {
         assertTrue("expected one tick a second, got $ticks in 10s", ticks in 9..11)
     }
 
+    // --- Stream audio the player can't read ---
+
+    /** The error Media3 raises for an RTSP stream whose Opus audio has no header packets. */
+    private fun unreadableAudio() = PlaybackException(
+        "Source error",
+        RuntimeException(IllegalArgumentException("ID Header missing").apply {
+            stackTrace = arrayOf(StackTraceElement("androidx.media3.exoplayer.rtsp.reader.RtpOpusReader", "consume", null, 90))
+        }),
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+    )
+
+    @Test
+    fun `a stream whose audio can't be read plays again without it, once`() {
+        start()
+        val recoveries = recordRecoveries()
+        val cam = PlaybackItem.Video(uri = "rtsp://camera/live", mimeType = null, volume = 1f).apply { assetId = "cam" }
+        playFirst(cam)
+        val p = playerOf(cam)
+        assertFalse(p.audioOff)
+        val prepares = p.prepares
+
+        p.fire(unreadableAudio())
+        assertTrue("played again with its audio left out", p.audioOff)
+        assertEquals(prepares + 1, p.prepares)
+        assertEquals(listOf(GaplessEvent.Recovered.Cause.Error), recoveries.map { it.cause })
+        assertTrue(errors.isEmpty())
+
+        // The same error again goes the usual way, not round this loop.
+        p.fire(unreadableAudio())
+        assertEquals(2, recoveries.size)
+        assertTrue("the audio stays out", p.audioOff)
+    }
+
+    @Test
+    fun `a muted stream's audio error takes the usual retry`() {
+        start()
+        val cam = PlaybackItem.Video(uri = "rtsp://camera/live", mimeType = null).apply { assetId = "cam" }
+        playFirst(cam)
+        val p = playerOf(cam)
+        p.fire(unreadableAudio())
+        idle(1_010)
+        assertTrue(p.audioOff)
+        assertTrue(errors.isEmpty())
+    }
+
     // --- Recovered faults ---
 
     private data class Recovery(val id: java.util.UUID, val cause: GaplessEvent.Recovered.Cause, val attempt: Int, val otherOpen: Boolean)

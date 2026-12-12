@@ -316,6 +316,12 @@ GaplessAsset.Video(
 A live stream takes a few seconds to connect whatever the transport, so call `prepareNext()` for it well before
 its cut.
 
+Media3 can't read Opus audio from most IP cameras: it expects two header packets that cameras don't send,
+and fails the whole stream, picture included, on the first audio packet. A stream with sound on that fails
+this way, or on any other audio format Media3 can't read, is played again without its audio, so the picture
+shows with no sound, and a `Recovered` event says so. A muted stream never selects its audio track, so it
+plays from the start.
+
 **`fit` and `backgroundColor`.** Content rarely has the screen's exact shape. `fit`
 says what to do about it:
 
@@ -475,6 +481,24 @@ What still reaches you:
   if the renderer doesn't run it either, it has hung, so the library kills it, starts both web slots on a
   fresh one and reports `PlaybackError` for the page instead of showing it. A hung renderer otherwise
   stops painting every page while its memory keeps growing.
+
+The library doesn't react to memory pressure itself: what to give up when memory runs low is the app's
+call. A staged clip holds a second decoder, tens of megabytes and more for 4K, and a staged page holds a
+renderer, so on a 1 to 2 GB box staging can be what gets the app killed. Two levers cost the least:
+`hardCuts`, which stages clips without their decoders and applies to a running player, and not calling
+`prepareNext()`, which costs the next asset its quick start. For example, in the activity:
+
+```kotlin
+override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        videoConfig = videoConfig.copy(hardCuts = true)
+    }
+}
+```
+
+`ActivityManager.getMemoryInfo()` says how close the device is before Android starts killing apps. Judge
+"close" per device: a 1 GB TV can run with a few hundred megabytes free and still play two decoders.
 
 Native crashes inside a vendor codec, and ANRs, can't be caught in-process. Run the player in its own
 process with a watchdog, as the sample app does, if that matters for your deployment.
@@ -670,6 +694,13 @@ It is off by default because it trades some things away, and how much depends on
   half a second, while the surface is resized.
 - It applies only while `rotation` is `Deg0`; a rotated player keeps using `TextureView`.
 - Video sits beneath everything else the player draws, so two layers of video must not overlap.
+- The picture isn't in screenshots taken from inside the app (`PixelCopy` of the window, or drawing the view
+  to a bitmap): the video is black there. An app that captures its screen for proof of play or monitoring
+  needs `TextureView`, or a system screenshot (`adb shell screencap`, `MediaProjection`).
+
+The other way round, a `TextureView` is drawn by the app at the size of its window. Many 4K TV boxes run their
+interface at 1080p and scale it up, so a 4K clip on a `TextureView` reaches the screen at 1080p. Only a
+`SurfaceView` can show it at 4K there.
 
 A player is given the surface only once its decoder exists. On some TV chips a decoder that is created on
 the `SurfaceView` itself is wired to the chip's hardware video plane, and the chip blanks that plane when
