@@ -379,6 +379,7 @@ lifecycleScope.launch {
             is GaplessEvent.PreloadMissed -> log("Preload not ready for ${event.asset.id}: took ${event.elapsedMs}ms")
             is GaplessEvent.DecoderLimitReached ->
                 log("No decoder within the limit of ${event.maxVideoDecoders} for ${event.asset.id}")
+            is GaplessEvent.Recovered     -> log("Retried ${event.asset.id} after ${event.cause}: ${event.message}")
         }
     }
 }
@@ -400,6 +401,30 @@ stream that simply stops arriving doesn't complete; it stalls, is retried and en
 false the clip was played anyway, one decoder over the limit. With `rejected` true, which needs
 `rejectOverDecoderLimit`, it was not played and a `PlaybackError` for it follows. See
 [Sharing video decoders](#sharing-video-decoders).
+
+`Recovered` means a video hit a fault and the player retried it on its own: a stall, a decoder that
+failed or was taken from it, a live stream that fell behind, or a network or server error. The clip
+goes on, so nothing needs doing, and a `PlaybackError` follows only if the retries run out. `cause`
+says which fault, `attempt` how many retries the clip has had, and `otherDecoderOpen` whether the layer
+had a second decoder open for another clip at the time, usually the next one staged.
+
+That last one is for devices that can't run two decoders at once. On some of them the staged clip's
+decoder stalls the clip on screen, or takes its decoder, with no error. If faults on a device keep
+coming with `otherDecoderOpen` set, turn on `hardCuts` for it. It applies to the running player, and
+the app can keep the choice for that device:
+
+```kotlin
+var faultsWithTwoDecoders = 0
+manager.events.collect { event ->
+    if (event is GaplessEvent.Recovered && event.otherDecoderOpen && ++faultsWithTwoDecoders >= 3) {
+        videoConfig = videoConfig.copy(hardCuts = true)
+        prefs.edit { putBoolean("hardCuts", true) }
+    }
+}
+```
+
+The same events show what goes wrong on screens in the field while everything still plays, so they
+are worth sending to monitoring.
 
 ### Failure handling
 

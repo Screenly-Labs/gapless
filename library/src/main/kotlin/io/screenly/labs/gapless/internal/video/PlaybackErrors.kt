@@ -89,6 +89,13 @@ internal fun PlaybackException.httpStatus(): Int? {
  * True when the error means the device ran out of decoders rather than that the media is bad,
  * which is what happens when a second hardware decoder can't be opened next to the first.
  */
+internal fun isDecoderError(errorCode: Int): Boolean = errorCode in setOf(
+    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED,
+)
+
 internal fun isDecoderResourceError(errorCode: Int): Boolean =
     errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
         errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED

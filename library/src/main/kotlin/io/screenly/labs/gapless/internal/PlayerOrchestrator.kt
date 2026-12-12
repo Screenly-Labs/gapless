@@ -1,5 +1,6 @@
 package io.screenly.labs.gapless.internal
 
+import io.screenly.labs.gapless.GaplessEvent
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -159,6 +160,9 @@ internal class PlayerOrchestrator(
      */
     var onDecoderLimit: ((playbackId: UUID, limit: Int, rejected: Boolean) -> Unit)? = null
 
+    /** A video was retried after a fault; see [GaplessEvent.Recovered]. */
+    var onRecovered: ((playbackId: UUID, cause: GaplessEvent.Recovered.Cause, attempt: Int, otherDecoderOpen: Boolean, message: String) -> Unit)? = null
+
     init {
         if (eagerVideo && GaplessAsset.Kind.Video in allow) videoEngine()
         web.onError = { message -> onError?.invoke(message) }
@@ -191,6 +195,9 @@ internal class PlayerOrchestrator(
                 if (cover != ActiveContent.NONE) coverHandler.postDelayed(::uncover, UNCOVER_DELAY_MS)
             }
             v.onCompletedCallback = { playbackId -> onCompleted?.invoke(playbackId) }
+            v.onRecoveredCallback = { playbackId, cause, attempt, otherOpen, message ->
+                onRecovered?.invoke(playbackId, cause, attempt, otherOpen, message)
+            }
             v.onOverLimitCallback = { playbackId ->
                 decoderBudget?.let { onDecoderLimit?.invoke(playbackId, it.maxVideoDecoders, false) }
             }

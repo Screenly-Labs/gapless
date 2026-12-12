@@ -166,6 +166,13 @@ public class GaplessController(
         data class Shown(val playbackId: UUID, val startedAt: Long?) : Intent
         data class Completed(val playbackId: UUID) : Intent
         data class DecoderLimit(val playbackId: UUID, val limit: Int, val rejected: Boolean) : Intent
+        data class Recovered(
+            val playbackId: UUID,
+            val cause: GaplessEvent.Recovered.Cause,
+            val attempt: Int,
+            val otherDecoderOpen: Boolean,
+            val message: String,
+        ) : Intent
         /**
          * The players this controller drives were released: they left the composition or are
          * rebuilt. [videoAt] is the video on screen then and how far into it it was.
@@ -393,6 +400,16 @@ public class GaplessController(
         intents.trySend(Intent.DecoderLimit(playbackId, limit, rejected))
     }
 
+    internal fun onRecovered(
+        playbackId: UUID,
+        cause: GaplessEvent.Recovered.Cause,
+        attempt: Int,
+        otherDecoderOpen: Boolean,
+        message: String,
+    ) {
+        intents.trySend(Intent.Recovered(playbackId, cause, attempt, otherDecoderOpen, message))
+    }
+
     private suspend fun handle(intent: Intent) {
         when (intent) {
             is Intent.Start, is Intent.Play, is Intent.Stop, is Intent.GroupStage -> {
@@ -431,6 +448,18 @@ public class GaplessController(
                 // Only the current asset: a report about one already replaced or stopped is stale.
                 val asset = currentAsset?.takeIf { currentItem?.playbackId == intent.playbackId }
                 if (asset != null) eventSink.tryEmit(GaplessEvent.Completed(asset, intent.playbackId))
+            }
+            is Intent.Recovered -> {
+                // The clip on screen, or one staged; a report about one already replaced is stale.
+                val asset = currentAsset?.takeIf { currentItem?.playbackId == intent.playbackId }
+                    ?: preparedAsset?.takeIf { preparedItem?.playbackId == intent.playbackId }
+                if (asset != null) {
+                    eventSink.tryEmit(
+                        GaplessEvent.Recovered(
+                            asset, intent.playbackId, intent.cause, intent.attempt, intent.otherDecoderOpen, intent.message,
+                        ),
+                    )
+                }
             }
             is Intent.DecoderLimit -> {
                 // The clip being played, or one staged behind an image or a page.
