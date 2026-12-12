@@ -1,0 +1,25 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; height: 100%; color: #fff; font-family: sans-serif; overflow: hidden; background: #124; }
+  .big { position: absolute; top: 30vh; width: 100%; text-align: center; font-size: 14vh; font-weight: bold; }
+  .small { position: absolute; top: 55vh; width: 100%; text-align: center; font-size: 4vh; }
+  .label { position: absolute; top: 3vh; left: 3vw; font-size: 4vh; }
+</style></head>
+<body>
+<div class="label">PAGE WITH SOUND<br>web_sound</div>
+<div class="big" id="state">BEEP</div>
+<div class="small">a short A4 beep twice a second; silent when the asset is muted</div>
+<script>
+  // A beep every half second from the Web Audio API, which needs no media file.
+  var context = new (window.AudioContext || window.webkitAudioContext)();
+  var count = 0;
+  setInterval(function () {
+    context.resume();
+    var tone = context.createOscillator(), gain = context.createGain();
+    tone.frequency.value = 440; gain.gain.value = 0.2;
+    tone.connect(gain); gain.connect(context.destination);
+    tone.start(); tone.stop(context.currentTime + 0.15);
+    document.getElementById("state").textContent = "BEEP " + (++count);
+  }, 500);
+</script>
+</body></html>

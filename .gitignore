@@ -44,3 +44,7 @@ __pycache__/
 
 # Output of samples/soak/soak.sh
 soak-*/
+
+# Device scenario runs (devicetest/run.py)
+/devicetest-results/
+/devicetest/baselines/
