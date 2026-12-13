@@ -78,18 +78,13 @@ seamlessly, and 4 is the same as no limit. Pick what the device runs reliably at
 `MediaCodecInfo.CodecCapabilities.getMaxSupportedInstances()` is a starting point, though many devices
 report more than they manage.
 
-The limit counts decoders for next clips. It doesn't by itself stop more layers showing video than it
-allows: with `maxVideoDecoders = 1` and two layers of video, both clips on screen get a decoder, one over
-the limit, and the device decides what happens. Each clip that goes over is reported with
-`GaplessEvent.DecoderLimitReached`.
-
-`rejectOverDecoderLimit = true` makes the limit firm. A video that would need a decoder past it is not
-played: the layer keeps showing what it had, and the clip gets `DecoderLimitReached` with `rejected` set,
-followed by `PlaybackError`, so a schedule moves on as it does after any failed clip. The layer that
+The limit holds. A video that would need a decoder past it is not played: the layer keeps showing what it
+had, and the clip gets `GaplessEvent.DecoderLimitReached` followed by `PlaybackError`, so a schedule moves
+on as it does after any failed clip. The layer that
 already has the decoder is unaffected and goes on cutting between its own clips. A clip that is only
 staged still gives its decoder up to a layer's first clip, so nothing is refused while a decoder is merely
-being held for a next clip. Use it when a device really can't run more decoders than the limit, where going
-over means a failed or frozen video instead of a slow one.
+being held for a next clip. Set the limit to the number of layers that play video for hard cuts throughout, and change it at any
+time: a new limit applies to the running player from the next clip.
 
 The same limit helps a single layer on a device that opens two decoders but can't keep both running at the
 size you play. A Fire TV Stick 4K reports five 4K decoders, yet with one 4K clip playing and the next 4K

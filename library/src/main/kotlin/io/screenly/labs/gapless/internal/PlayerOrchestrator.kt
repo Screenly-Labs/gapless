@@ -165,10 +165,10 @@ internal class PlayerOrchestrator(
     var onCompleted: ((playbackId: UUID) -> Unit)? = null
 
     /**
-     * The video with [playbackId] needed a decoder beyond the [limit] the player's layers share.
-     * [rejected] says it was refused instead of played; an error for it follows.
+     * The video with [playbackId] needed a decoder beyond the [limit] the player's layers share,
+     * so it was not played; an error for it follows.
      */
-    var onDecoderLimit: ((playbackId: UUID, limit: Int, rejected: Boolean) -> Unit)? = null
+    var onDecoderLimit: ((playbackId: UUID, limit: Int) -> Unit)? = null
 
     /** A video was retried after a fault; see [GaplessEvent.Recovered]. */
     var onRecovered: ((playbackId: UUID, cause: GaplessEvent.Recovered.Cause, attempt: Int, otherDecoderOpen: Boolean, message: String) -> Unit)? = null
@@ -217,9 +217,6 @@ internal class PlayerOrchestrator(
             v.onCompletedCallback = { playbackId -> onCompleted?.invoke(playbackId) }
             v.onRecoveredCallback = { playbackId, cause, attempt, otherOpen, message ->
                 onRecovered?.invoke(playbackId, cause, attempt, otherOpen, message)
-            }
-            v.onOverLimitCallback = { playbackId ->
-                decoderBudget?.let { onDecoderLimit?.invoke(playbackId, it.maxVideoDecoders, false) }
             }
             video = v
         }
@@ -354,14 +351,14 @@ internal class PlayerOrchestrator(
             onError?.invoke(message)
             return
         }
-        if (item is PlaybackItem.Video && decoderBudget != null && !videoEngine().canPlay(item.playbackId)) {
+        if (item is PlaybackItem.Video && !videoEngine().canPlay(item.playbackId)) {
             // Checked before anything on screen is touched, so the layer keeps what it shows.
-            val limit = decoderBudget.maxVideoDecoders
+            val limit = decoderBudget?.maxVideoDecoders ?: 0
             val message = "No video decoder is free: all $limit allowed by maxVideoDecoders are in use"
             Log.w(TAG, "${item.assetId}: $message")
             videoEngine().dropStaged(item.playbackId)
             if (preparedPlaybackId == item.playbackId) preparedPlaybackId = null
-            onDecoderLimit?.invoke(item.playbackId, limit, true)
+            onDecoderLimit?.invoke(item.playbackId, limit)
             onError?.invoke(message)
             return
         }

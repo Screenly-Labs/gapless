@@ -30,15 +30,16 @@ controller.events.collect { event ->
         event.cause == GaplessEvent.Recovered.Cause.Decoder &&
         event.otherDecoderOpen
     ) {
-        if (++decoderFaults >= 3 && !videoConfig.hardCuts) {
-            videoConfig = videoConfig.copy(hardCuts = true)
+        if (++decoderFaults >= 3 && videoConfig.maxVideoDecoders != videoLayers) {
+            // One decoder per layer of video: no clip is staged on a second one.
+            videoConfig = videoConfig.copy(maxVideoDecoders = videoLayers)
             prefs.edit().putBoolean("hardCuts", true).apply()
         }
     }
 }
 ```
 
-`hardCuts` applies to a running player, so playback doesn't restart. Read the saved value when building the config on the next start. Store it per device model too, if you run a fleet, and new units of that model can start with it.
+`videoLayers` is the number of layers that play video, 1 for a full-screen player. A new `maxVideoDecoders` applies to a running player, so playback doesn't restart. Read the saved value when building the config on the next start. Store it per device model too, if you run a fleet, and new units of that model can start with it.
 
 `attempt` 0 is a switch the library made itself (to hard cuts), not a retry.
 
@@ -50,7 +51,7 @@ A `PlaybackError` that comes on every loop for the same asset is the file or the
 
 The library doesn't react to memory pressure. The cheapest things to give up are, in order:
 
-1. Staging decoders: set `hardCuts = true`. The next clip is still opened and buffered, but its decoder opens at the cut.
+1. Staging decoders: set `maxVideoDecoders` to the number of layers that play video. The next clip is still opened and buffered, but its decoder opens at the cut.
 2. Staging at all: stop calling `prepareNext()`. Each asset loads at its cut, and starts later.
 3. A layer: stop playing video or pages in it.
 
@@ -58,7 +59,7 @@ The library doesn't react to memory pressure. The cheapest things to give up are
 override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
     if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-        videoConfig = videoConfig.copy(hardCuts = true)
+        videoConfig = videoConfig.copy(maxVideoDecoders = videoLayers)
     }
 }
 ```

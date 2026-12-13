@@ -32,8 +32,9 @@ import java.util.UUID
  * Renders whatever [controller] is playing.
  *
  * The players behind it (ExoPlayer, WebView, image slots) live as long as this composable. A
- * change to [GaplessVideoConfig.stallTimeoutMs], [GaplessVideoConfig.hardCuts],
- * [GaplessVideoConfig.reuseDecoder] or [GaplessVideoConfig.playBeyondDecoderCapabilities] applies
+ * change to [GaplessVideoConfig.stallTimeoutMs], [GaplessVideoConfig.maxVideoDecoders],
+ * [GaplessVideoConfig.reuseDecoder] or
+ * [GaplessVideoConfig.playBeyondDecoderCapabilities] applies
  * to the running players, from the next clip or cut, with no event. Any other change to
  * [videoConfig], or to [webConfig] or a layer's [layerKinds], rebuilds them. Each layer then
  * starts again what it was playing, or the asset a [GaplessController.play] was waiting for, and
@@ -98,9 +99,9 @@ private fun Player(
 ) {
     val layers by controller.layers.collectAsState()
     // One count of decoders for every layer of this player.
-    val decoderBudget = remember(videoConfig.maxVideoDecoders, videoConfig.rejectOverDecoderLimit) {
-        videoConfig.maxVideoDecoders?.let { DecoderBudget(it, videoConfig.rejectOverDecoderLimit) }
-    }
+    // One budget for the player's lifetime; a new limit is applied to it in place, without new players.
+    val decoderBudget = remember { DecoderBudget(videoConfig.maxVideoDecoders ?: DecoderBudget.UNLIMITED) }
+    SideEffect { decoderBudget.maxVideoDecoders = videoConfig.maxVideoDecoders ?: DecoderBudget.UNLIMITED }
     // One count, too, of the decoders held for clips above 1080p.
     val largeGuard = remember(videoConfig.maxLargeVideoDecoders) { videoConfig.maxLargeVideoDecoders?.let { LargeVideoGuard(it) } }
 
@@ -157,7 +158,7 @@ private fun PlayerLayer(
             o.onPreloadMissed = { assetId, elapsedMs -> controller.onPreloadMissed(assetId, elapsedMs) }
             o.onShown = { playbackId, startedAt -> controller.onShown(playbackId, startedAt) }
             o.onCompleted = { playbackId -> controller.onCompleted(playbackId) }
-            o.onDecoderLimit = { playbackId, limit, rejected -> controller.onDecoderLimit(playbackId, limit, rejected) }
+            o.onDecoderLimit = { playbackId, limit -> controller.onDecoderLimit(playbackId, limit) }
             o.onRecovered = { playbackId, cause, attempt, otherOpen, message ->
                 controller.onRecovered(playbackId, cause, attempt, otherOpen, message)
             }

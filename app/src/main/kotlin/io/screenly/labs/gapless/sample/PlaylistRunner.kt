@@ -108,11 +108,10 @@ class PlaylistRunner(
                 prefix + "Recovered: ${event.asset.id} [${event.playbackId}] ${event.cause}, attempt ${event.attempt}" +
                     (if (event.otherDecoderOpen) ", with another decoder open" else "") + ": ${event.message}",
             )
-            // A rejected clip also gets a PlaybackError, which moves the schedule on.
+            // The clip also gets a PlaybackError, which moves the schedule on.
             is GaplessEvent.DecoderLimitReached -> Log.w(
                 TAG,
-                "${prefix}DecoderLimitReached: ${event.asset.id}, limit ${event.maxVideoDecoders}, " +
-                    if (event.rejected) "not played" else "played over the limit",
+                "${prefix}DecoderLimitReached: ${event.asset.id}, limit ${event.maxVideoDecoders}, not played",
             )
             is GaplessEvent.PreloadMissed ->
                 Log.w(TAG, "${prefix}PreloadMissed: ${event.asset.id} took ${event.elapsedMs}ms")

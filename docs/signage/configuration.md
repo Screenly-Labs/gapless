@@ -43,19 +43,19 @@ A seamless cut needs two decoders at once: the one playing, and the one with the
 | Setting | What happens at a video cut | For |
 | --- | --- | --- |
 | default | seamless, on a second decoder | most devices |
-| `hardCuts = true` | the last frame holds 200 to 300 ms while the next clip's decoder opens | devices where two decoders fail or glitch |
+| `maxVideoDecoders` = the number of layers that play video | the last frame holds 200 to 300 ms while the next clip's decoder opens | devices where two decoders fail or glitch |
 | `reuseDecoder = true` | a clip encoded like the one on screen is queued on the same decoder; others as default | playlists encoded alike, on slow TVs |
 
-Without being told, the library switches a layer to hard cuts when its second decoder won't open or draws nothing, and reports it with a `Recovered`. It doesn't switch for subtler faults, such as the clip on screen losing its decoder to the staged one. It reports those, and turning on `hardCuts` is the app's decision. See [events](events.md#a-device-that-keeps-recovering).
+Without being told, the library switches a layer to hard cuts when its second decoder won't open or draws nothing, and reports it with a `Recovered`. It doesn't switch for subtler faults, such as the clip on screen losing its decoder to the staged one. It reports those, and switching that device to hard cuts with `maxVideoDecoders` is the app's decision. See [events](events.md#a-device-that-keeps-recovering).
 
-`reuseDecoder` pays off when every clip in a playlist has the same codec, profile, size, frame rate and audio format; see [encode every clip alike](content.md#encode-every-clip-alike). On a device that needs `hardCuts` it turns each quarter-second freeze into a clean cut, as long as the clips are encoded alike. For a screen where most cuts come from a trigger rather than the end of a clip, the default cuts sooner.
+`reuseDecoder` pays off when every clip in a playlist has the same codec, profile, size, frame rate and audio format; see [encode every clip alike](content.md#encode-every-clip-alike). On a device that needs hard cuts it turns each quarter-second freeze into a clean cut, as long as the clips are encoded alike. For a screen where most cuts come from a trigger rather than the end of a clip, the default cuts sooner.
 
 ## Several layers of video
 
 Each layer needs two decoders for seamless cuts. A device with two hardware decoders can run one layer seamlessly, or two layers with hard cuts.
 
 - Set `maxVideoDecoders` to what the device has, so the layers share them instead of finding the limit by failing. On a TCL TV with two decoders and two layers of video, each layer found out on its first cut and fell back to hard cuts, about 310 ms late.
-- `rejectOverDecoderLimit = true` refuses video past the limit, and the layer keeps what it had, instead of trying.
+- The limit holds. A video past it isn't played, and the layer keeps what it had, with `DecoderLimitReached` and `PlaybackError` saying so.
 - `layerKinds` stops a layer meant for pages or images from being given a video at all.
 
 ## 4K and large video
@@ -70,7 +70,7 @@ Each layer needs two decoders for seamless cuts. A device with two hardware deco
 | --- | --- |
 | A stick or box with four or more decoders (Fire TV Stick 4K, Xiaomi TV Stick 4K) | defaults, two layers of video included |
 | A TV with two decoders | defaults for one layer; `maxVideoDecoders = 2` with two layers of video |
-| A device whose `Recovered` events show decoder faults | `hardCuts = true`, remembered for that device, and `reuseDecoder = true` with content encoded alike |
+| A device whose `Recovered` events show decoder faults | `maxVideoDecoders` set to the number of layers of video, remembered for that device, and `reuseDecoder = true` with content encoded alike |
 | Any device, with content you encode yourself | encode it alike and add `reuseDecoder = true` |
 | Video beside animated pages | `surfaceView = true` |
 | Unknown | defaults, run the [device scenarios](../device-scenarios.md), then adjust |

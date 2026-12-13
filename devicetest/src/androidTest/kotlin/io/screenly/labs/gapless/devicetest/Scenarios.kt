@@ -80,10 +80,6 @@ class Scenarios {
 
     @Test fun one_decoder_images_texture() = check("one_decoder_images_texture")
 
-    @Test fun hard_cuts_texture() = check("hard_cuts_texture")
-
-    @Test fun hard_cuts_surface() = check("hard_cuts_surface")
-
     @Test fun layers_texture() = check("layers_texture")
 
     @Test fun layers_surface() = check("layers_surface")

@@ -16,7 +16,7 @@ That line decides where new behaviour belongs. If a choice depends on the conten
 ## The app
 
 - **The schedule.** What plays next, for how long, shuffling, dayparting, and when to call `prepareNext()` and `play()`. The library never moves on by itself.
-- **Device policy.** Whether a device gets `hardCuts`, `surfaceView`, a decoder limit or `reuseDecoder`, and remembering that per device. `Recovered` events are the evidence.
+- **Device policy.** Whether a device gets hard cuts (a decoder limit of one per layer of video), `surfaceView` or `reuseDecoder`, and remembering that per device. `Recovered` events are the evidence.
 - **Memory policy.** What to give up when memory runs low. See [events](events.md#low-memory).
 - **Content policy.** Which files to accept, which to transcode, and what to do with one that fails. A sound-only file plays if you give it to the library, and filtering it out is your call.
 - **Page policy.** The user agent, cookies and scripts a page gets.

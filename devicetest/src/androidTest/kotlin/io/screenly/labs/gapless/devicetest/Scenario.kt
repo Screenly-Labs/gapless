@@ -268,7 +268,7 @@ data class Scenario(
 
         /** The decoder limit must be reached, and the second layer refused rather than given a decoder. */
         private val rejectsOverLimit: (Analysis) -> List<String> = { a ->
-            if (a.events.none { it is GaplessEvent.DecoderLimitReached && it.rejected }) listOf("no DecoderLimitReached with rejected") else emptyList()
+            if (a.events.none { it is GaplessEvent.DecoderLimitReached }) listOf("no DecoderLimitReached") else emptyList()
         }
 
         /** The playlist of animations, [loops] times over, every asset with an id of its own. */
@@ -367,7 +367,7 @@ data class Scenario(
             Scenario("reuse_fast_texture", texture.copy(reuseDecoder = true), listOf(fast()), videoCuts = reused),
             // Clips that can't share a decoder go back to two.
             Scenario("reuse_mixed_texture", texture.copy(reuseDecoder = true), listOf(mixed()), needs = setOf("hevc_1080p30", "vp9_1080p30")),
-            Scenario("reuse_hard_cuts_texture", texture.copy(reuseDecoder = true, hardCuts = true), listOf(same()), videoCuts = reused),
+            Scenario("reuse_hard_cuts_texture", texture.copy(reuseDecoder = true, maxVideoDecoders = 1), listOf(same()), videoCuts = reused),
             // Cuts set off part way through a clip, as a button or a sensor would.
             Scenario("trigger_texture", texture, listOf(same()), cutAt = 0.4, videoCuts = seamless),
             Scenario("trigger_surface", surface, listOf(same()), cutAt = 0.4, videoCuts = seamless),
@@ -380,8 +380,6 @@ data class Scenario(
                 listOf(playlist("h264_1080p30", "image_jpg", "h264_1080p30", "image_png", "hevc_1080p30", "h264_1080p30")),
                 needs = setOf("hevc_1080p30"), check = seamlessAfterImages,
             ),
-            Scenario("hard_cuts_texture", texture.copy(hardCuts = true), listOf(same()), videoCuts = hard),
-            Scenario("hard_cuts_surface", surface.copy(hardCuts = true), listOf(same()), videoCuts = hard),
             // Two layers side by side, each with its own schedule.
             Scenario("layers_texture", texture, sideBySide("h264_1080p30", "hevc_1080p30"), needs = setOf("hevc_1080p30")),
             Scenario("layers_surface", surface, sideBySide("h264_1080p30", "hevc_1080p30"), needs = setOf("hevc_1080p30")),
@@ -392,7 +390,7 @@ data class Scenario(
             Scenario("layers_budget_surface", surface.copy(maxVideoDecoders = 2), sideBySide("h264_1080p30", "hevc_1080p30"), needs = setOf("hevc_1080p30")),
             // One decoder for two layers, with clips over the limit refused: the second layer gets none.
             Scenario(
-                "layers_reject_texture", texture.copy(maxVideoDecoders = 1, rejectOverDecoderLimit = true),
+                "layers_reject_texture", texture.copy(maxVideoDecoders = 1),
                 sideBySide("h264_1080p30", "hevc_1080p30", n = 3), needs = setOf("hevc_1080p30"),
                 failing = setOf("hevc_1080p30"), staggerMs = 1_500, check = rejectsOverLimit,
             ),

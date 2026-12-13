@@ -681,7 +681,7 @@ class GaplessControllerTest {
         val h = started(video("a"))
         val a = h.plays.single()
 
-        h.controller.onDecoderLimit(a.playbackId, limit = 1, rejected = true)
+        h.controller.onDecoderLimit(a.playbackId, limit = 1)
         h.controller.onPlaybackError("No video decoder is free")
         runCurrent()
 
@@ -689,7 +689,6 @@ class GaplessControllerTest {
         assertEquals("a", limit.asset.id)
         assertEquals(a.playbackId, limit.playbackId)
         assertEquals(1, limit.maxVideoDecoders)
-        assertTrue(limit.rejected)
         assertEquals("a", h.eventsOf<GaplessEvent.PlaybackError>().single().asset.id)
         assertNull(h.current)
     }

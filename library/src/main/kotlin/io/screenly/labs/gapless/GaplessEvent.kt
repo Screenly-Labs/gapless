@@ -97,10 +97,8 @@ public sealed class GaplessEvent {
      * was already held by a clip on screen in another layer, so more layers want to show video
      * than the limit allows.
      *
-     * With [rejected] false the clip is played anyway, one decoder over the limit, and the device
-     * decides what happens. With [rejected] true, which is
-     * [GaplessVideoConfig.rejectOverDecoderLimit], the clip is not played: the layer keeps what it
-     * was showing and a [PlaybackError] for the clip follows, so move on to another asset.
+     * The clip is not played: the layer keeps what it was showing and a [PlaybackError] for the clip
+     * follows, so move on to another asset.
      *
      * Not emitted for a next clip that finds no spare decoder; that clip only gets a hard cut.
      */
@@ -108,7 +106,6 @@ public sealed class GaplessEvent {
         val asset: GaplessAsset,
         val playbackId: UUID,
         val maxVideoDecoders: Int,
-        val rejected: Boolean,
         override val timestamp: Long = System.currentTimeMillis(),
     ) : GaplessEvent()
 
@@ -120,8 +117,9 @@ public sealed class GaplessEvent {
      * [otherDecoderOpen] is true when the layer had a decoder open for another clip at the time,
      * usually the next one staged behind it. Some devices can't run two decoders at once, and the
      * second one stalls or takes the decoder from the clip on screen without an error. If faults
-     * on a device keep coming with [otherDecoderOpen] true, turn on [GaplessVideoConfig.hardCuts]
-     * for it, which applies without new players.
+     * on a device keep coming with [otherDecoderOpen] true, set
+     * [GaplessVideoConfig.maxVideoDecoders] to the number of layers that play video for it, so no
+     * clip is staged on a second decoder. A new number applies without new players.
      *
      * [attempt] counts the retries of this clip so far, from 1. It is 0 for a staged clip whose
      * decoder failed to open, or drew nothing, beside the clip on screen: that clip isn't retried

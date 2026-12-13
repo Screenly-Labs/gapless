@@ -198,12 +198,11 @@ internal class DualVideoStateMachine(
     private val leases = DecoderLeases(
         budget = decoderBudget,
         onRevoked = ::onDecoderRevoked,
-        onOverLimit = { slot -> items[slot]?.let { onOverLimitCallback?.invoke(it.playbackId) } },
     )
 
     private val retries = RetrySchedule(slots, handler, ::retry)
 
-    private val hardCuts = HardCutSwitch(always = config.hardCuts)
+    private val hardCuts = HardCutSwitch()
 
     /** Tracks the current clip's progress: refills its retry budget, and catches stalls. */
     private val watchdog = StallWatchdog(
@@ -270,9 +269,6 @@ internal class DualVideoStateMachine(
     /** The clip on screen reached its end. Reported once per play. */
     var onCompletedCallback: ((playbackId: UUID) -> Unit)? = null
 
-    /** The clip with [playbackId] was given a decoder beyond the shared budget. */
-    var onOverLimitCallback: ((playbackId: UUID) -> Unit)? = null
-
     /** A clip is being retried after a fault; see [GaplessEvent.Recovered]. */
     var onRecoveredCallback: ((playbackId: UUID, cause: GaplessEvent.Recovered.Cause, attempt: Int, otherDecoderOpen: Boolean, message: String) -> Unit)? = null
 
@@ -307,7 +303,6 @@ internal class DualVideoStateMachine(
      */
     fun updateConfig(config: GaplessVideoConfig) {
         this.config = config
-        hardCuts.setAlways(config.hardCuts)
         watchdog.timeoutMs = config.stallTimeoutMs
     }
 
@@ -487,7 +482,7 @@ internal class DualVideoStateMachine(
             // outgoing clip has let go of its own.
             hardCutReason[slot] = when {
                 heldBack -> "another clip above 1080p holds a decoder"
-                hardCuts.on -> "hard cuts are on"
+                hardCuts.on -> "a second decoder failed to open on this device"
                 else -> "decoder limit"
             }
             sizing[slot] = heldBack && large[slot] == null

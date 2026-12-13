@@ -50,10 +50,9 @@ The scenarios also run as ordinary instrumented tests (`./gradlew :devicetest:co
 | --- | --- | --- |
 | `reuse_same_texture`, `reuse_same_surface`, `reuse_fast_texture` | `reuseDecoder` | queued or by seek |
 | `reuse_mixed_texture` | `reuseDecoder` with clips that can't share a decoder | |
-| `reuse_hard_cuts_texture` | `reuseDecoder` and `hardCuts` | queued or by seek |
+| `reuse_hard_cuts_texture` | `reuseDecoder` and `maxVideoDecoders = 1` | queued or by seek |
 | `one_decoder_texture`, `one_decoder_surface` | `maxVideoDecoders = 1` | hard |
 | `one_decoder_images_texture` | `maxVideoDecoders = 1` with images between videos | seamless after an image |
-| `hard_cuts_texture`, `hard_cuts_surface` | `hardCuts = true` | hard |
 | `uhd_texture`, `uhd_surface` | 4K H.264 and HEVC | |
 | `uhd_unsized_texture` | the same, with the assets not giving the clips' size | |
 | `uhd_mixed_texture` | 1080p and 4K in turn | |
@@ -68,7 +67,7 @@ The scenarios also run as ordinary instrumented tests (`./gradlew :devicetest:co
 | `layers_texture`, `layers_surface` | two layers side by side, each with its own clips | |
 | `page_video_under_texture` | a page playing its own video, with an image above part of it in the next layer; screenshots every 800 ms | keep the image unchanged in every screenshot while the page's video moves: a page that hands its video to the hardware video plane can draw over the layers above it |
 | `layers_budget_texture`, `layers_budget_surface` | the same with `maxVideoDecoders = 2` | |
-| `layers_reject_texture` | two layers, one decoder, `rejectOverDecoderLimit` | refuse the second layer's clips with `DecoderLimitReached` |
+| `layers_reject_texture` | two layers, one decoder | refuse the second layer's clips with `DecoderLimitReached` |
 | `strip_texture`, `strip_surface` | video above a strip of pages on a layer that may only show pages and images | refuse the video sent to the strip, and open no decoder there |
 | `rotated` | a player turned 90 degrees, asked for SurfaceViews | play on TextureViews |
 | `layouts_texture` | four whole-screen layouts, one `play()` each | keep the clip that stays in a layout playing, not restart it |

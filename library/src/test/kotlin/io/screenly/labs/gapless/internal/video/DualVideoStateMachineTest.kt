@@ -232,7 +232,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `a file with sound and no video parked for a hard cut needs no decoder and cuts at once`() {
-        start(GaplessVideoConfig(hardCuts = true))
+        start(budget = DecoderBudget(1))
         playFirst(video("a"))
         val b = video("b")
         engine.prepare(b)
@@ -427,39 +427,8 @@ class DualVideoStateMachineTest {
     }
 
     @Test
-    fun `more zones than decoders still all get one for the clip on screen`() {
+    fun `the budget gives no decoder to a zone beyond it`() {
         val budget = DecoderBudget(1)
-        start(budget = budget)
-        val right = anotherEngine(budget)
-        playFirst(video("a"))
-        val x = video("x")
-        right.prepare(x)
-
-        assertEquals(1, playerOf(x).preparesSinceMedia)
-        assertEquals(2, budget.inUse)
-    }
-
-    @Test
-    fun `a clip played over the budget is reported`() {
-        val budget = DecoderBudget(1)
-        start(budget = budget)
-        val right = anotherEngine(budget)
-        val over = mutableListOf<java.util.UUID>()
-        engine.onOverLimitCallback = { over += it }
-        right.onOverLimitCallback = { over += it }
-        playFirst(video("a"))
-        assertTrue("the first clip is within the budget", over.isEmpty())
-
-        val x = video("x")
-        right.prepare(x)
-        right.play(x)
-
-        assertEquals("once, for the clip that went over", listOf(x.playbackId), over)
-    }
-
-    @Test
-    fun `a strict budget gives no decoder to a zone beyond it`() {
-        val budget = DecoderBudget(1, strict = true)
         start(budget = budget)
         val right = anotherEngine(budget)
         playFirst(video("a"))
@@ -478,8 +447,8 @@ class DualVideoStateMachineTest {
     }
 
     @Test
-    fun `a strict budget still hands over a decoder that is only staged`() {
-        val budget = DecoderBudget(2, strict = true)
+    fun `the budget still hands over a decoder that is only staged`() {
+        val budget = DecoderBudget(2)
         start(budget = budget)
         val right = anotherEngine(budget)
         playFirst(video("a"))
@@ -496,8 +465,8 @@ class DualVideoStateMachineTest {
     }
 
     @Test
-    fun `a strict budget of one still cuts between clips in the zone that has it`() {
-        val budget = DecoderBudget(1, strict = true)
+    fun `a budget of one still cuts between clips in the zone that has it`() {
+        val budget = DecoderBudget(1)
         start(budget = budget)
         playFirst(video("a"))
 
@@ -599,7 +568,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `with hard cuts on, a staged clip opens no decoder until its cut`() {
-        start(GaplessVideoConfig(hardCuts = true))
+        start(budget = DecoderBudget(1))
         val a = video("a")
         playFirst(a)
         val pa = playerOf(a)
@@ -623,7 +592,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `on TextureViews a hard cut draws the incoming clip on the view the outgoing one is frozen on`() {
-        start(GaplessVideoConfig(hardCuts = true))
+        start(budget = DecoderBudget(1))
         val a = video("a")
         playFirst(a)
         val pa = playerOf(a)
@@ -829,7 +798,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `a hard cut whose decoder never opens is retried, then fails back to the frozen frame`() {
-        start(GaplessVideoConfig(hardCuts = true, stallTimeoutMs = 5_000))
+        start(GaplessVideoConfig(stallTimeoutMs = 5_000), budget = DecoderBudget(1))
         val a = video("a")
         playFirst(a)
         val b = video("b")
@@ -872,7 +841,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `a hard cut holds the incoming clip paused until its first frame, then runs it`() {
-        start(GaplessVideoConfig(hardCuts = true))
+        start(budget = DecoderBudget(1))
         playFirst(video("a"))
         val b = video("b")
         engine.prepare(b)
@@ -889,7 +858,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `on TextureViews a hard cut to a clip of another shape shows the background until the clip draws`() {
-        start(GaplessVideoConfig(hardCuts = true))
+        start(budget = DecoderBudget(1))
         playFirst(video("a", size = ContentSize(1080f, 1920f)))
         val b = video("b", size = ContentSize(1920f, 1080f))
         engine.prepare(b)
@@ -905,7 +874,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `on TextureViews a hard cut to a clip of the same shape keeps the frozen frame`() {
-        start(GaplessVideoConfig(hardCuts = true))
+        start(budget = DecoderBudget(1))
         playFirst(video("a", size = ContentSize(1920f, 1080f)))
         val shown = engine.renderState.activeSlot
         val b = video("b", size = ContentSize(3840f, 2160f))
@@ -919,7 +888,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `on TextureViews a hard cut that never draws leaves the frozen frame on its view`() {
-        start(GaplessVideoConfig(hardCuts = true))
+        start(budget = DecoderBudget(1))
         val a = video("a")
         playFirst(a)
         val pa = playerOf(a)
@@ -944,7 +913,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `with hard cuts on, a clip that fails at its cut is reported and hard cuts stay on`() {
-        start(GaplessVideoConfig(hardCuts = true))
+        start(budget = DecoderBudget(1))
         playFirst(video("a"))
         val b = video("b")
         engine.prepare(b)
@@ -973,7 +942,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `with hard cuts on, clearing playback keeps hard cuts`() {
-        start(GaplessVideoConfig(hardCuts = true))
+        start(budget = DecoderBudget(1))
         playFirst(video("a"))
         engine.clear()
 
@@ -1438,7 +1407,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `a hard cut to a clip that stays ready is reported from the frame after its first`() {
-        start(GaplessVideoConfig(hardCuts = true))
+        start(budget = DecoderBudget(1))
         val a = video("a")
         playFirst(a)
         val b = video("b")
@@ -1672,16 +1641,20 @@ class DualVideoStateMachineTest {
     }
 
     @Test
-    fun `hard cuts turned on and off in place`() {
-        start()
+    fun `a decoder limit lowered and raised in place`() {
+        val budget = DecoderBudget(2)
+        start(budget = budget)
         val a = video("a")
         playFirst(a)
-        engine.updateConfig(GaplessVideoConfig(hardCuts = true))
+        budget.maxVideoDecoders = 1
         val b = video("b")
         engine.prepare(b)
         assertTrue("staged without a decoder", playerOf(b).videoOff)
 
-        engine.updateConfig(GaplessVideoConfig())
+        engine.play(b)
+        playerOf(b).firstFrame()
+        idle(50)
+        budget.maxVideoDecoders = 2
         val c = video("c")
         engine.prepare(c)
         assertFalse(playerOf(c).videoOff)
@@ -2059,7 +2032,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `on SurfaceViews a hard cut takes the surface once the decoder is open, not before`() {
-        start(GaplessVideoConfig(hardCuts = true), surfaceView = true)
+        start(budget = DecoderBudget(1), surfaceView = true)
         val a = video("a")
         val b = video("b")
         engine.prepare(a)
@@ -2080,7 +2053,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `on SurfaceViews a clip whose decoder never reports takes the surface after a wait`() {
-        start(GaplessVideoConfig(hardCuts = true), surfaceView = true)
+        start(budget = DecoderBudget(1), surfaceView = true)
         val a = video("a")
         val b = video("b")
         engine.prepare(a)
@@ -2267,7 +2240,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `on SurfaceViews a hard cut from an image lays the surface out for the new clip at once`() {
-        start(GaplessVideoConfig(hardCuts = true), surfaceView = true)
+        start(budget = DecoderBudget(1), surfaceView = true)
         val a = video("a", Framing(placement = GaplessPlacement(width = 0.5f)))
         val b = video("b", Framing(placement = GaplessPlacement(x = 0.5f, width = 0.5f)))
         playFirst(a)
@@ -2281,7 +2254,7 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `on SurfaceViews a hard cut between clips keeps the outgoing layout until the new clip draws`() {
-        start(GaplessVideoConfig(hardCuts = true), surfaceView = true)
+        start(budget = DecoderBudget(1), surfaceView = true)
         val a = video("a", Framing(placement = GaplessPlacement(width = 0.5f)))
         val b = video("b", Framing(placement = GaplessPlacement(x = 0.5f, width = 0.5f)))
         playFirst(a)
@@ -2296,10 +2269,17 @@ class DualVideoStateMachineTest {
 
     @Test
     fun `on SurfaceViews a clip parked behind a retired one gets its decoder once that one is gone`() {
-        start(GaplessVideoConfig(hardCuts = true), surfaceView = true)
+        start(surfaceView = true)
+        val first = video("first")
+        playFirst(first)
+        // A second decoder that fails to open puts the engine on hard cuts, as on such a device.
         val a = video("a")
+        engine.prepare(a)
+        playerOf(a).error(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED)
+        engine.play(a)
+        playerOf(a).firstFrame()
+        idle(600)
         val b = video("b")
-        playFirst(a)
         engine.retire() // an image took over; a is held on its surface a moment longer
         engine.prepare(b)
         val pb = playerOf(b)

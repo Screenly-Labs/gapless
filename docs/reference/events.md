@@ -70,9 +70,8 @@ its own timer. That matters for streams of unknown length and clips shorter than
 stream that simply stops arriving doesn't complete; it stalls, is retried and ends in
 `PlaybackError`. Images and web pages have no end, so they never complete.
 
-`DecoderLimitReached` means more layers want to show video than `maxVideoDecoders` allows. With `rejected`
-false the clip was played anyway, one decoder over the limit. With `rejected` true, which needs
-`rejectOverDecoderLimit`, it was not played and a `PlaybackError` for it follows. See
+`DecoderLimitReached` means more layers want to show video than `maxVideoDecoders` allows. The clip was
+not played and a `PlaybackError` for it follows. See
 [Sharing video decoders](layers.md#sharing-video-decoders).
 
 `Recovered` means a video hit a fault and the player retried it on its own: a stall, a decoder that
@@ -85,14 +84,14 @@ That last one is for devices that can't run two decoders at once. On some of the
 decoder stalls the clip on screen, or takes its decoder, with no error. The library only switches to
 hard cuts by itself when the second decoder won't open or draws nothing, since the next clip can't be
 staged then; that comes as a `Recovered` with `attempt` 0 for the staged clip. It doesn't guess from
-the other faults. If they keep coming on a device with `otherDecoderOpen` set, turn on `hardCuts` for it. It applies to the running player, and
+the other faults. If they keep coming on a device with `otherDecoderOpen` set, set `maxVideoDecoders` to the number of layers that play video, so no clip is staged on a second decoder. It applies to the running player, and
 the app can keep the choice for that device:
 
 ```kotlin
 var faultsWithTwoDecoders = 0
 manager.events.collect { event ->
     if (event is GaplessEvent.Recovered && event.otherDecoderOpen && ++faultsWithTwoDecoders >= 3) {
-        videoConfig = videoConfig.copy(hardCuts = true)
+        videoConfig = videoConfig.copy(maxVideoDecoders = videoLayers) // 1 for a full-screen player
         prefs.edit { putBoolean("hardCuts", true) }
     }
 }

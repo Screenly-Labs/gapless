@@ -26,17 +26,6 @@ package io.screenly.labs.gapless
  * above allow. Buffers are on the Java heap, and there are two players, so this
  * bounds video memory at about twice this value. Defaults to 32 MB, about 5 seconds of 50 Mbps 4K.
  * Zero or negative uses Media3's own limit of up to about 144 MB per player.
- * @param hardCuts Never load the next clip while another one plays: every cut from one video to
- * another is a hard cut, where the outgoing clip holds its last frame while the next clip's decoder
- * opens. [GaplessController.prepareNext] still accepts a video and opens its file or stream, so the
- * cut only has to open the decoder.
- * Off by default. The player switches to hard cuts on its own only when a second decoder fails to
- * open or draws nothing, since the next clip can't be staged then, and reports that as a
- * [GaplessEvent.Recovered]. Running two decoders can also go wrong in ways that don't fail outright,
- * such as glitches, a crashed media service, a hung decoder or the clip on screen losing its
- * decoder; the player doesn't guess from those, and reports what it can as
- * [GaplessEvent.Recovered] for the app to decide. Cuts to images and web
- * pages are unaffected, as is the first clip given to [GaplessController.start].
  * @param maxVideoDecoders The most video decoders the player uses at once, across all its layers,
  * or null for no limit. Each layer that plays video uses up to two: one for the clip on screen and
  * one for the next clip, which is what makes its cuts seamless. Two layers of video would use four,
@@ -44,8 +33,12 @@ package io.screenly.labs.gapless
  * and a clip playing in one layer can lose its decoder to a clip another layer is staging. With a
  * limit, the clip on screen in each layer always gets a decoder, taking one from a clip that is
  * only staged if none is spare, and a next clip gets one only while one is spare. Without one its
- * cut is a hard cut, decided clip by clip. Set it to what the device runs reliably at the
- * resolution you play.
+ * cut is a hard cut, decided clip by clip. The limit holds: when every decoder it allows is held by
+ * a clip on screen in another layer, a video that needs one is not played. That layer keeps what
+ * it was showing, and a [GaplessEvent.DecoderLimitReached] and a [GaplessEvent.PlaybackError] for
+ * the clip say so. Set it to what the device runs reliably at the resolution you play. Set it to
+ * the number of layers that play video for hard cuts throughout, for a device whose decoders fail
+ * or glitch when two run at once. A new limit applies to a running player, from the next clip.
  * @param maxLargeVideoDecoders The most video decoders the player holds at once, across all its
  * layers, for clips larger than 1080p (more than 1920 x 1088 pixels), or null for no limit.
  * Defaults to 1. A 4K decoder takes four times the video memory of a 1080p one, and many TV and
@@ -63,11 +56,6 @@ package io.screenly.labs.gapless
  * the video memory it took stays taken until the device restarts. On, the video is played anyway,
  * as ExoPlayer does by default; for a device whose decoders declare less than they play. Either
  * way, a decoder error on such a video is reported at once, not retried.
- * @param rejectOverDecoderLimit Off by default. What happens when more layers want to show video
- * than [maxVideoDecoders] allows. Off, the clip is played anyway, one decoder over the limit, and
- * the device decides what happens. On, the clip is not played: the layer keeps what it was showing
- * and the clip gets a [GaplessEvent.PlaybackError]. Either way a
- * [GaplessEvent.DecoderLimitReached] says so. It does nothing without [maxVideoDecoders].
  * @param surfaceView Off by default. Draw video on a `SurfaceView`, which the system composites by
  * itself, so that a web page or anything else redrawn in the player can't hold video frames back.
  * On TV chips a busy page beside a `TextureView` video, the default, can make the video stutter.
@@ -102,10 +90,8 @@ public data class GaplessVideoConfig(
     val bufferForPlaybackAfterRebufferMs: Int = 1_000,
     val stallTimeoutMs: Long = 15_000,
     val targetBufferBytes: Int = 32 * 1024 * 1024,
-    val hardCuts: Boolean = false,
     val maxVideoDecoders: Int? = null,
     val surfaceView: Boolean = false,
-    val rejectOverDecoderLimit: Boolean = false,
     val maxLargeVideoDecoders: Int? = 1,
     val playBeyondDecoderCapabilities: Boolean = false,
     val reuseDecoder: Boolean = false,
@@ -120,12 +106,12 @@ public data class GaplessVideoConfig(
 
 /**
  * This config with the settings that apply to running players reset to their defaults. Two
- * configs that differ only in those need no new players: [stallTimeoutMs], [hardCuts],
+ * configs that differ only in those need no new players: [stallTimeoutMs], [maxVideoDecoders],
  * [reuseDecoder] and [playBeyondDecoderCapabilities] take effect at the next clip or cut.
  */
 internal fun GaplessVideoConfig.withoutLiveSettings(): GaplessVideoConfig = copy(
     stallTimeoutMs = 0,
-    hardCuts = false,
+    maxVideoDecoders = null,
     reuseDecoder = false,
     playBeyondDecoderCapabilities = false,
 )

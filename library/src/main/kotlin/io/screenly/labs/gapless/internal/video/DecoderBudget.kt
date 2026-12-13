@@ -1,6 +1,5 @@
 package io.screenly.labs.gapless.internal.video
 
-import android.util.Log
 import androidx.annotation.MainThread
 
 /**
@@ -19,27 +18,34 @@ import androidx.annotation.MainThread
  *   cut is a hard cut. That is decided clip by clip, so a zone goes back to seamless cuts when a
  *   decoder is spare.
  *
- * If more zones show video than [maxVideoDecoders], the clips on screen still all get a decoder,
- * over the budget, and the device decides what happens. With [strict] they don't: a clip that
- * would go over is refused. Main thread only.
+ * If more zones want to show video than [maxVideoDecoders], a clip that would go over is refused.
+ * The limit can change while clips play; it applies from the next decoder asked for. Main thread
+ * only.
  */
-internal class DecoderBudget(val maxVideoDecoders: Int, val strict: Boolean = false) {
+internal class DecoderBudget(maxVideoDecoders: Int) {
+
+    var maxVideoDecoders: Int = maxVideoDecoders
+        set(value) {
+            require(value >= 1) { "maxVideoDecoders must be at least 1, was $value" }
+            field = value
+        }
 
     init {
         require(maxVideoDecoders >= 1) { "maxVideoDecoders must be at least 1, was $maxVideoDecoders" }
+    }
+
+    companion object {
+        /** No limit: every clip gets a decoder. */
+        const val UNLIMITED = Int.MAX_VALUE
     }
 
     /** One decoder held by a clip. [onRevoke] takes it back from a staged clip. */
     class Lease(var playing: Boolean, val onRevoke: () -> Unit)
 
     private val leases = mutableListOf<Lease>()
-    private var warnedOverBudget = false
 
     /** Decoders in use right now. */
     val inUse: Int get() = leases.size
-
-    /** More decoders are in use than the budget, which only happens when it is not [strict]. */
-    val overLimit: Boolean get() = leases.size > maxVideoDecoders
 
     /** Whether a clip that is about to play can have a decoder without going over the budget. */
     fun hasRoomToPlay(): Boolean = leases.size < maxVideoDecoders || leases.any { !it.playing }
@@ -47,8 +53,7 @@ internal class DecoderBudget(val maxVideoDecoders: Int, val strict: Boolean = fa
     /**
      * Asks for a decoder. For a clip that is [playing], or about to with nothing else on screen in
      * its player, this succeeds, taking a staged clip's decoder if none is spare; when every
-     * decoder is held by a clip on screen it goes over the budget, or returns null if the budget
-     * is [strict]. For a staged clip it returns null when none is spare. [onRevoke] is called if the decoder is taken
+     * decoder is held by a clip on screen it returns null. For a staged clip it returns null when none is spare. [onRevoke] is called if the decoder is taken
      * back while the clip is still staged; the lease is already released by then.
      */
     @MainThread
@@ -60,11 +65,8 @@ internal class DecoderBudget(val maxVideoDecoders: Int, val strict: Boolean = fa
             if (staged != null) {
                 leases.remove(staged)
                 staged.onRevoke()
-            } else if (strict) {
+            } else {
                 return null
-            } else if (!warnedOverBudget) {
-                warnedOverBudget = true
-                Log.w(TAG, "More players are showing video than the budget of $maxVideoDecoders decoders")
             }
         }
         return Lease(playing, onRevoke).also { leases += it }
@@ -79,9 +81,5 @@ internal class DecoderBudget(val maxVideoDecoders: Int, val strict: Boolean = fa
     @MainThread
     fun release(lease: Lease) {
         leases.remove(lease)
-    }
-
-    private companion object {
-        const val TAG = "GaplessVideo"
     }
 }

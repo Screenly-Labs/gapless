@@ -15,9 +15,7 @@ GaplessPlayer(
         bufferForPlaybackMs                 = 1_000,
         bufferForPlaybackAfterRebufferMs    = 2_000,
         targetBufferBytes                   = 64 * 1024 * 1024,
-        hardCuts                            = true,
         maxVideoDecoders                    = 2,   // shared by the layers; null (default) is no limit
-        rejectOverDecoderLimit              = true, // don't play a video past that limit; off by default
         surfaceView                         = true, // off by default; see "Video beside a web page"
         reuseDecoder                        = true, // off by default; see "Reusing one decoder"
     ),
@@ -74,7 +72,7 @@ first, which can be the hidden one that is preloading the next page.
 
 The players are rebuilt whenever the web config changes, and a function is only equal to itself, so create
 the config once rather than on every recomposition. A rebuild blanks each layer for a moment and reloads its
-page; a video on screen goes on from where it was. Of the video config, `stallTimeoutMs`, `hardCuts`,
+page; a video on screen goes on from where it was. Of the video config, `stallTimeoutMs`, `maxVideoDecoders`,
 `reuseDecoder` and `playBeyondDecoderCapabilities` apply to the running players without a rebuild.
 
 ```kotlin

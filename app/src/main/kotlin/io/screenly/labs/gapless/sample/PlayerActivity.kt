@@ -75,7 +75,6 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_TRIGGER = "trigger"
         const val EXTRA_CONFIG_CHANGE_MS = "configChangeMs"
         val TRIGGER_POINTS_MS = listOf(1_500L, 3_200L, 4_700L, 2_300L, 5_700L, 3_900L)
-        const val EXTRA_REJECT_OVER_LIMIT = "rejectOverLimit"
         const val EXTRA_ROTATION = "rotation"
         const val EXTRA_PLAYLIST2 = "playlist2"
         const val EXTRA_IDS2 = "ids2"
@@ -272,7 +271,6 @@ class PlayerActivity : ComponentActivity() {
         enableDecoderFallback = intent.getBooleanExtra(EXTRA_FALLBACK, false),
         // How many video decoders the layers share; without it each uses up to two.
         maxVideoDecoders = intent.getIntExtra(EXTRA_DECODERS, 0).takeIf { it > 0 },
-        rejectOverDecoderLimit = intent.getBooleanExtra(EXTRA_REJECT_OVER_LIMIT, false),
         // How many decoders clips above 1080p may hold at once; 0 for no limit. The library's default is 1.
         maxLargeVideoDecoders = if (intent.hasExtra(EXTRA_LARGE_DECODERS)) {
             intent.getIntExtra(EXTRA_LARGE_DECODERS, 1).takeIf { it > 0 }

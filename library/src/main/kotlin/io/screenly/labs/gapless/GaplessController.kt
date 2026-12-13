@@ -177,7 +177,7 @@ public class GaplessController(
         data class PlaybackError(val message: String) : Intent
         data class Shown(val playbackId: UUID, val startedAt: Long?) : Intent
         data class Completed(val playbackId: UUID) : Intent
-        data class DecoderLimit(val playbackId: UUID, val limit: Int, val rejected: Boolean) : Intent
+        data class DecoderLimit(val playbackId: UUID, val limit: Int) : Intent
         data class Recovered(
             val playbackId: UUID,
             val cause: GaplessEvent.Recovered.Cause,
@@ -482,8 +482,8 @@ public class GaplessController(
     }
 
     /** The video with [playbackId] needed a decoder beyond the [limit] the layers share. */
-    internal fun onDecoderLimit(playbackId: UUID, limit: Int, rejected: Boolean) {
-        intents.trySend(Intent.DecoderLimit(playbackId, limit, rejected))
+    internal fun onDecoderLimit(playbackId: UUID, limit: Int) {
+        intents.trySend(Intent.DecoderLimit(playbackId, limit))
     }
 
     internal fun onRecovered(
@@ -577,7 +577,7 @@ public class GaplessController(
                     ?: preparedAsset?.takeIf { preparedItem?.playbackId == intent.playbackId }
                 if (asset != null) {
                     eventSink.tryEmit(
-                        GaplessEvent.DecoderLimitReached(asset, intent.playbackId, intent.limit, intent.rejected),
+                        GaplessEvent.DecoderLimitReached(asset, intent.playbackId, intent.limit),
                     )
                 }
             }

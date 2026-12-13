@@ -176,10 +176,8 @@ count: the clip on screen in each layer always gets a decoder, and a next clip g
 spare. A cut without a spare decoder is a hard cut, where the outgoing clip holds its last frame while the
 new decoder opens.
 
-If more layers show video than the limit, each clip on screen still gets a decoder, over the limit, and a
-`GaplessEvent.DecoderLimitReached` says so. With `rejectOverDecoderLimit = true` the extra layer's video
-is not played instead: the layer keeps what it was showing and the clip gets `DecoderLimitReached` and
-then `PlaybackError`.
+If more layers want to show video than the limit, the extra layer's video is not played: the layer keeps
+what it was showing and the clip gets `GaplessEvent.DecoderLimitReached` and then `PlaybackError`.
 
 A device's total decoding capacity is shared too. The TV these notes were tested on decodes two Full HD
 streams at 30 frames a second and no more, so two layers of Full HD video leave nothing for preloading.

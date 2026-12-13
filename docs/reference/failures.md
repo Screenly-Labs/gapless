@@ -25,14 +25,14 @@ Video failures are retried inside the player before you hear about them:
   holds its last frame while the new one starts, instead of failing. If the new clip's decoder still won't
   open once the old one is released, the clip was the problem: it is reported and seamless cuts resume.
   The clip on screen losing its decoder to the staged one is reported too, but doesn't switch anything:
-  whether that device should get `hardCuts` is the app's call.
+  whether that device should get hard cuts is the app's call.
 - A file with sound and no video track, such as an MP3 given as a video, plays over the asset's
   `backgroundColor`, holds no video decoder and is reported started once it plays. Whether to give the
   library such files is the app's choice.
 - On some devices two decoders open but running them together goes wrong in other ways, such as glitches, a
-  crashed media service or a hung decoder. For those, `hardCuts = true` makes every video-to-video cut a hard
-  cut from the start: while another clip plays, the next clip's file or stream is opened but its decoder is
-  not, and the decoder opens at the cut.
+  crashed media service or a hung decoder. For those, `maxVideoDecoders` set to the number of layers that
+  play video makes every video-to-video cut a hard cut from the start: while another clip plays, the next
+  clip's file or stream is opened but its decoder is not, and the decoder opens at the cut.
 - Each ExoPlayer does its playback work on a thread the library owns. If something inside Media3 throws
   there past the player's own error handling, which on ExoPlayer's own thread would end the process, the
   library catches it, replaces that player and reports the clip as failed. A stream from a misbehaving
@@ -57,14 +57,15 @@ What still reaches you:
 The library doesn't react to memory pressure itself: what to give up when memory runs low is the app's
 call. A staged clip holds a second decoder, tens of megabytes and more for 4K, and a staged page holds a
 renderer, so on a 1 to 2 GB box staging can be what gets the app killed. Two levers cost the least:
-`hardCuts`, which stages clips without their decoders and applies to a running player, and not calling
+a `maxVideoDecoders` of one per layer of video, which stages clips without their decoders and applies to a
+running player, and not calling
 `prepareNext()`, which costs the next asset its quick start. For example, in the activity:
 
 ```kotlin
 override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
     if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-        videoConfig = videoConfig.copy(hardCuts = true)
+        videoConfig = videoConfig.copy(maxVideoDecoders = videoLayers)
     }
 }
 ```
