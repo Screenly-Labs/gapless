@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -134,51 +135,55 @@ private fun Player(
     SideEffect { orchestrator.updateVideoConfig(videoConfig) }
 
     Box(modifier = modifier) {
-        RotatedContainer(rotation = rotation.degrees) {
-            // Measured inside the rotation, so a 90 or 270 degree player reports the swapped size that
-            // images are actually laid out at, and preloads decode at that size.
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onSizeChanged { size -> orchestrator.updateContainerSize(size.width, size.height) }
-            ) {
-                val active = orchestrator.activeContent
-                val cover = orchestrator.cover
-                fun shows(kind: ActiveContent) = active == kind || cover == kind
-
-                // First, so whatever covers it while it tunes is drawn over it.
-                InputPlayer(orchestrator.input, Modifier.fillMaxSize())
-
-                // Each kind is see-through unless it is what the player shows, and then only its asset's
-                // placement is painted, so whatever is behind the player shows everywhere else.
-                orchestrator.video.Content(
-                    modifier = Modifier.fillMaxSize(),
-                    visible = shows(ActiveContent.VIDEO) || orchestrator.videoHold,
-                )
-
-                ImagePlayer(
-                    state = orchestrator.image.renderState,
+        // Keyed by the orchestrator: a rebuilt one has its own engines and views, which views
+        // composed for the old one would never put on screen.
+        key(orchestrator) {
+            RotatedContainer(rotation = rotation.degrees) {
+                // Measured inside the rotation, so a 90 or 270 degree player reports the swapped size that
+                // images are actually laid out at, and preloads decode at that size.
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = if (shows(ActiveContent.IMAGE)) 1f else 0f },
-                    visible = shows(ActiveContent.IMAGE),
-                    onDisplayError = orchestrator.image::onDisplayError,
-                    onDisplayed = orchestrator.image::onDisplayed,
-                    onAnimationEnd = orchestrator.image::onAnimationEnd,
-                )
+                        .onSizeChanged { size -> orchestrator.updateContainerSize(size.width, size.height) }
+                ) {
+                    val active = orchestrator.activeContent
+                    val cover = orchestrator.cover
+                    fun shows(kind: ActiveContent) = active == kind || cover == kind
 
-                ContentPlayer(
-                    machine = orchestrator.content,
-                    visible = shows(ActiveContent.CONTENT),
-                    modifier = Modifier.fillMaxSize(),
-                )
+                    // First, so whatever covers it while it tunes is drawn over it.
+                    InputPlayer(orchestrator.input, Modifier.fillMaxSize())
 
-                WebPlayer(
-                    state = orchestrator.web.renderState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = if (shows(ActiveContent.WEB)) 1f else 0f }
-                )
+                    // Each kind is see-through unless it is what the player shows, and then only its asset's
+                    // placement is painted, so whatever is behind the player shows everywhere else.
+                    orchestrator.video.Content(
+                        modifier = Modifier.fillMaxSize(),
+                        visible = shows(ActiveContent.VIDEO) || orchestrator.videoHold,
+                    )
+
+                    ImagePlayer(
+                        state = orchestrator.image.renderState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = if (shows(ActiveContent.IMAGE)) 1f else 0f },
+                        visible = shows(ActiveContent.IMAGE),
+                        onDisplayError = orchestrator.image::onDisplayError,
+                        onDisplayed = orchestrator.image::onDisplayed,
+                        onAnimationEnd = orchestrator.image::onAnimationEnd,
+                    )
+
+                    ContentPlayer(
+                        machine = orchestrator.content,
+                        visible = shows(ActiveContent.CONTENT),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
+                    WebPlayer(
+                        state = orchestrator.web.renderState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = if (shows(ActiveContent.WEB)) 1f else 0f }
+                    )
+                }
             }
         }
     }
