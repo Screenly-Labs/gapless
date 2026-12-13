@@ -205,6 +205,19 @@ class DualVideoStateMachineTest {
     }
 
     @Test
+    fun `a clip that reaches its end without drawing a frame fails instead of completing`() {
+        start()
+        val a = video("a")
+        engine.play(a)
+        val pa = playerOf(a)
+        pa.decoderOpened()
+        pa.ready()
+        pa.end()
+        assertTrue("no completion for a clip never shown", completions.isEmpty())
+        assertEquals(listOf("The video played to its end without showing a frame"), errors)
+    }
+
+    @Test
     fun `a staged file with sound and no video plays over the background and starts when it plays`() {
         start()
         val recoveries = recordRecoveries()
@@ -219,7 +232,7 @@ class DualVideoStateMachineTest {
         engine.play(b)
         idle(50)
         val state = engine.renderState
-        assertEquals("the layer shows its background", state.activeSlot, state.blankSlot)
+        assertEquals("the player shows its background", state.activeSlot, state.blankSlot)
         assertTrue(starts.none { it.first == b.playbackId })
 
         pb.listener.onIsPlayingChanged(true)
@@ -678,7 +691,7 @@ class DualVideoStateMachineTest {
     }
 
     @Test
-    fun `a staged large clip is parked when another layer's clip takes a large decoder`() {
+    fun `a staged large clip is parked when another player's clip takes a large decoder`() {
         val guard = LargeVideoGuard(1)
         start(largeGuard = guard)
         playFirst(video("a", size = fullHd))
@@ -836,7 +849,7 @@ class DualVideoStateMachineTest {
         pc.firstFrame()
         engine.play(c)
 
-        assertSame("the layer shows the view c draws on", pc.textureView, shownView())
+        assertSame("the player shows the view c draws on", pc.textureView, shownView())
     }
 
     @Test
@@ -2234,7 +2247,7 @@ class DualVideoStateMachineTest {
         engine.retire()
         idle(600)
 
-        assertEquals("it would fill the layer over the layers under it", a.framing, shownFraming())
+        assertEquals("it would fill the player over what is under it", a.framing, shownFraming())
         assertTrue("the clip itself is gone", pa.stops > 0)
     }
 
@@ -2320,7 +2333,7 @@ class DualVideoStateMachineTest {
         PlaybackItem.Video(uri = "https://example.com/$id.mp4", mimeType = "video/mp4", sizeHint = size, framing = framing)
             .apply { assetId = id }
 
-    /** The TextureView the layer shows. */
+    /** The TextureView the player shows. */
     private fun shownView(): View {
         val st = engine.renderState
         val view = if (st.activeSlot == 0) st.viewOfA else st.viewOfB
@@ -2471,7 +2484,11 @@ class DualVideoStateMachineTest {
             every { mock.audioFormat } answers { audioFormat }
         }
 
-        fun firstFrame() = listener.onRenderedFirstFrame()
+        /** The first frame rendered: the player reports it, and the frame listener sees it as for any frame. */
+        fun firstFrame() {
+            releaseFrame()
+            listener.onRenderedFirstFrame()
+        }
 
         /** The player moves on to the next clip in its list. */
         fun moveToNext(reason: Int = Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {

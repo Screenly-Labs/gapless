@@ -9,7 +9,8 @@ import java.util.UUID
  *
  * It is switched on when a staged clip's decoder fails to open beside a playing one, since the
  * clip can't be staged any other way. An app that wants hard cuts from the start sets
- * GaplessVideoConfig.maxVideoDecoders to the number of layers that play video instead. The switch is on trial until that clip draws at its cut. If
+ * GaplessDecoders.maxVideoDecoders to the number of players that play video instead. The switch
+ * is on trial until that clip draws at its cut. If
  * its decoder still fails with the other slot empty, the clip was at fault and seamless cuts
  * resume.
  *

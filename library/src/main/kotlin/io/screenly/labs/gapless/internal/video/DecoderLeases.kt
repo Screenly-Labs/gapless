@@ -1,12 +1,12 @@
 package io.screenly.labs.gapless.internal.video
 
 /**
- * The decoders the engine's two slots hold from the [DecoderBudget] its layers share. With no
+ * The decoders the engine's two slots hold from the [DecoderBudget] the players share. With no
  * budget every slot may open a decoder and nothing is counted.
  */
 internal class DecoderLeases(
     private val budget: DecoderBudget?,
-    /** Another layer's clip on screen took the decoder [slot]'s staged clip was holding. */
+    /** Another player's clip on screen took the decoder [slot]'s staged clip was holding. */
     private val onRevoked: (slot: Int) -> Unit,
 ) {
     private val leases = arrayOfNulls<DecoderBudget.Lease>(2)

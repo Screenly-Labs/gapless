@@ -3,22 +3,22 @@ package io.screenly.labs.gapless.internal.video
 import androidx.annotation.MainThread
 
 /**
- * How many video decoders the zones of a [io.screenly.labs.gapless.GaplessScreen] may use between
- * them; every zone's video engine is given the same instance.
+ * How many video decoders the players sharing one [io.screenly.labs.gapless.GaplessDecoders] may
+ * use between them; every such player's video engine is given the same instance.
  *
  * A player alone uses up to two decoders: one for the clip on screen and one for the next clip, which
- * is what makes its cuts seamless. Two zones would use four, and most TV and signage chips have
+ * is what makes its cuts seamless. Two players would use four, and most TV and signage chips have
  * fewer. Without a budget each player finds that out by failing: a decoder doesn't open, or the clip
- * playing in one zone loses its decoder to a clip another zone is staging.
+ * playing in one player loses its decoder to a clip another player is staging.
  *
  * With a budget:
- * - The clip on screen in each zone always gets a decoder. If the others are all in use, it takes
- *   one from a clip that is only staged, in whichever zone.
+ * - The clip on screen in each player always gets a decoder. If the others are all in use, it takes
+ *   one from a clip that is only staged, in whichever player.
  * - A next clip gets a decoder only while one is spare. Otherwise it is staged without one and its
- *   cut is a hard cut. That is decided clip by clip, so a zone goes back to seamless cuts when a
+ *   cut is a hard cut. That is decided clip by clip, so a player goes back to gapless cuts when a
  *   decoder is spare.
  *
- * If more zones want to show video than [maxVideoDecoders], a clip that would go over is refused.
+ * If more players want to show video than [maxVideoDecoders], a clip that would go over is refused.
  * The limit can change while clips play; it applies from the next decoder asked for. Main thread
  * only.
  */

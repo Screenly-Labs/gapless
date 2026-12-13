@@ -50,7 +50,7 @@ class DecoderLeasesTest {
     }
 
     @Test
-    fun `a staged clip's decoder can be taken by another layer, and the slot is told`() {
+    fun `a staged clip's decoder can be taken by another player, and the slot is told`() {
         val budget = DecoderBudget(1)
         val leases = leases(budget)
         leases.acquire(1, playing = false)

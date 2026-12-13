@@ -30,8 +30,6 @@ class PlayerOrchestratorTest {
     private val limits = mutableListOf<Pair<java.util.UUID, Int>>()
 
     private fun start(
-        allow: Set<GaplessAsset.Kind>,
-        eagerVideo: Boolean = false,
         budget: io.screenly.labs.gapless.internal.video.DecoderBudget? = null,
     ): PlayerOrchestrator =
         PlayerOrchestrator(
@@ -39,8 +37,6 @@ class PlayerOrchestratorTest {
             scope = scope.backgroundScope,
             commands = commands,
             decoderBudget = budget,
-            allow = allow,
-            eagerVideo = eagerVideo,
         ).also { o ->
             o.onPreloadError = { assetId, message -> preloadErrors += assetId to message }
             o.onError = { errors += it }
@@ -61,33 +57,13 @@ class PlayerOrchestratorTest {
 
     private fun video(id: String) = PlaybackItem.Video("file:///$id.mp4").also { it.assetId = id }
 
-    @Test
-    fun `a layer that doesn't allow video refuses to stage one`() {
-        val o = start(allow = setOf(GaplessAsset.Kind.Image, GaplessAsset.Kind.Web))
 
-        send(PlayerCommand.Prepare(video("clip")))
-
-        assertEquals(listOf("clip" to "Video assets are not allowed in this layer"), preloadErrors)
-        assertNull(o.video) // no ExoPlayers were built for it
-        assertEquals(ActiveContent.NONE, o.activeContent)
-    }
-
-    @Test
-    fun `a layer that doesn't allow video refuses to play one`() {
-        val o = start(allow = setOf(GaplessAsset.Kind.Image, GaplessAsset.Kind.Web))
-
-        send(PlayerCommand.Play(video("clip")))
-
-        assertEquals(listOf("Video assets are not allowed in this layer"), errors)
-        assertNull(o.video)
-        assertEquals(ActiveContent.NONE, o.activeContent)
-    }
 
     @Test
     fun `a video beyond the decoder limit is not played`() {
         val budget = io.screenly.labs.gapless.internal.video.DecoderBudget(1)
-        budget.acquire(playing = true) {} // another layer's clip is on screen
-        val o = start(allow = GaplessAsset.Kind.entries.toSet(), budget = budget)
+        budget.acquire(playing = true) {} // another player's clip is on screen
+        val o = start(budget = budget)
         val clip = video("clip")
 
         send(PlayerCommand.Prepare(clip))
@@ -95,45 +71,20 @@ class PlayerOrchestratorTest {
 
         assertEquals(listOf(clip.playbackId to 1), limits)
         assertEquals(listOf("No video decoder is free: all 1 allowed by maxVideoDecoders are in use"), errors)
-        assertEquals("the layer keeps what it was showing", ActiveContent.NONE, o.activeContent)
+        assertEquals("the player keeps what it was showing", ActiveContent.NONE, o.activeContent)
         assertEquals(1, budget.inUse)
     }
 
-    @Test
-    fun `a layer that doesn't allow pages refuses one`() {
-        start(allow = setOf(GaplessAsset.Kind.Image))
-
-        send(PlayerCommand.Prepare(PlaybackItem.Web("https://example.com").also { it.assetId = "page" }))
-
-        assertEquals(listOf("page" to "Web assets are not allowed in this layer"), preloadErrors)
-    }
 
     private fun content(id: String) = PlaybackItem.Content(content = {}).also { it.assetId = id }
 
     private fun input(id: String) = PlaybackItem.Input(inputId = "hdmi2").also { it.assetId = id }
 
-    @Test
-    fun `a layer that doesn't allow app content refuses it`() {
-        start(allow = setOf(GaplessAsset.Kind.Video))
 
-        send(PlayerCommand.Prepare(content("clock")))
-
-        assertEquals(listOf("clock" to "Content assets are not allowed in this layer"), preloadErrors)
-    }
-
-    @Test
-    fun `a layer that doesn't allow TV inputs refuses one`() {
-        val o = start(allow = setOf(GaplessAsset.Kind.Video))
-
-        send(PlayerCommand.Play(input("tv")))
-
-        assertEquals(listOf("Input assets are not allowed in this layer"), errors)
-        assertEquals(ActiveContent.NONE, o.activeContent)
-    }
 
     @Test
     fun `a rotated player refuses a TV input`() {
-        val o = start(allow = GaplessAsset.Kind.entries.toSet())
+        val o = start()
         o.updateRotation(90)
 
         send(PlayerCommand.Play(input("tv")))
@@ -144,7 +95,7 @@ class PlayerOrchestratorTest {
 
     @Test
     fun `staged app content is ready once laid out, and its cut shows it`() {
-        val o = start(allow = GaplessAsset.Kind.entries.toSet())
+        val o = start()
         val clock = content("clock")
 
         send(PlayerCommand.Prepare(clock))
@@ -159,7 +110,7 @@ class PlayerOrchestratorTest {
 
     @Test
     fun `stop clears app content`() {
-        val o = start(allow = GaplessAsset.Kind.entries.toSet())
+        val o = start()
         send(PlayerCommand.Play(content("clock")))
 
         send(PlayerCommand.Stop)
@@ -168,13 +119,7 @@ class PlayerOrchestratorTest {
     }
 
     @Test
-    fun `the video engine is built for the first video unless asked for up front`() {
-        val lazy = start(allow = GaplessAsset.Kind.entries.toSet())
-        assertNull(lazy.video)
-        send(PlayerCommand.Prepare(video("clip")))
-        assertNotNull(lazy.video)
-        lazy.release()
-
-        assertNotNull(start(allow = GaplessAsset.Kind.entries.toSet(), eagerVideo = true).video)
+    fun `the video engine is built up front`() {
+        assertNotNull(start().video)
     }
 }
