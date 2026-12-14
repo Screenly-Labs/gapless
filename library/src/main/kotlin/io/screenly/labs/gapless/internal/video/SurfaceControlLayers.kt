@@ -19,9 +19,9 @@ import androidx.media3.exoplayer.ExoPlayer
  * layer and hides the other in one transaction.
  *
  * [SharedSurface] moves a staged clip's decoder from Media3's placeholder surface onto the view
- * at the cut. The Fire TV Stick 4K loses video memory on every such move until it restarts. On a
- * MediaTek TV a decoder that draws on a layer like this one takes the hardware video plane, which
- * closes at every other cut and blinks, so this is an option for devices like the stick only.
+ * at the cut. The Fire TV Stick 4K loses video memory on every such move until it restarts. On some
+ * TVs a decoder that draws on a layer like this one takes the hardware video plane, which closes at
+ * every other cut and blinks, so this is an option per device, not the default.
  *
  * The layers are made with no parent and are attached to the view while it has a surface. When
  * video gives way to an image or a page the view gives its surface up, and the layers are only

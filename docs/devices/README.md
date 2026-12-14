@@ -73,6 +73,7 @@ What works:
 
 - Seamless cuts on TextureView, 6 ms late at the median and 16 ms at the 95th percentile, including cuts a second apart and with sound.
 - SurfaceView cuts are seamless and smooth but about 97 ms late, and 153 ms with sound.
+- Leave `surfaceControlLayers` off: with it the hardware video plane closed at every other cut and the screen blinked.
 - Hard cuts, when forced, take about 260 ms.
 - `reuseDecoder` plays files that share a format on one decoder, on time.
 - Pages and images, including animated ones; a page's sound stops at its cut.
