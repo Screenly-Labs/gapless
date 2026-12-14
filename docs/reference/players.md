@@ -234,5 +234,6 @@ Don't use it on MediaTek TVs. A decoder that draws on a layer of its own takes t
 there, the plane closes at every other cut, and the screen blinks black. The shared view avoids that by
 moving decoders onto the view only once they exist.
 
-Try it on any other device before shipping it: watch some cuts for a blink, and run a soak to see free
+On an Amlogic S4 stick (Android 11) its cuts were earlier than with the shared view too, 69 ms late at
+the median against 110. Try it on any other device before shipping it: watch some cuts for a blink, and run a soak to see free
 memory hold.
