@@ -28,7 +28,7 @@ WARMUP_S = 600  # Memory trends skip the first ten minutes, while caches fill.
 
 LINE = re.compile(r"^(\d\d-\d\d) (\d\d:\d\d:\d\d\.\d+) ([VDIWEF])/([^(]+)\(\s*(\d+)\): (.*)$")
 LOG_SILENCE_S = 30  # at least twice the longest asset, so only a log with gaps has one
-STARTED = re.compile(r"Started: (\S+) \[[^\]]+\], began (-?\d+)ms before this event")
+STARTED = re.compile(r"Started: (\S+) \[[^\]]+\](?: cut \S+)?, began (-?\d+)ms before this event")
 NAMED_PLAYER = re.compile(r"^\[(\w+)\] (.*)$")  # "[left] Started: ..." with two players
 SLOT_ERROR = re.compile(r"^Slot \d+ \(([^)]*)\): (ERROR_CODE_\w+)")
 LIMIT = re.compile(r"^DecoderLimitReached: (\S+), limit (\d+), (not played|played over the limit)")
