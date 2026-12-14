@@ -46,6 +46,14 @@ package io.screenly.labs.gapless
  * Frames go to a `SurfaceView` about 100 ms ahead of their time instead of Media3's 50, rounded
  * to whole refreshes of the display, which keeps 60 fps smooth on sticks that drop most of its
  * frames at the default.
+ * @param surfaceControlLayers Off by default, and only used with [surfaceView] on Android 10 and later.
+ * Each of the player's two ExoPlayers draws on a child `SurfaceControl` layer of its own under the
+ * one `SurfaceView`, and keeps it: a cut is one transaction that shows one layer and hides the other. By default the two take
+ * turns on the `SurfaceView` itself, and a staged clip's decoder is moved onto it at the cut. Some
+ * devices lose video memory on every such move until they restart: the Fire TV Stick 4K loses
+ * about 1 to 2 MB a clip. Turn this on for a device like that. Don't use it on MediaTek TVs, where
+ * a decoder that draws on a layer of its own takes the hardware video plane, and the plane closing
+ * at every other cut shows as a black blink.
  * @param reuseDecoder Off by default. A video file that follows another video file in the player, with
  * the same codec, profile, colour, size and frame rate, and unless muted the same audio codec,
  * sample rate and channels, is queued behind it in the same player and plays on the same decoders.
@@ -70,6 +78,7 @@ public data class GaplessVideoConfig(
     val surfaceView: Boolean = false,
     val playBeyondDecoderCapabilities: Boolean = false,
     val reuseDecoder: Boolean = false,
+    val surfaceControlLayers: Boolean = false,
 ) {
 }
 

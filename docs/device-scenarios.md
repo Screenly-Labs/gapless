@@ -34,6 +34,7 @@ The scenarios also run as ordinary instrumented tests (`./gradlew :devicetest:co
 | --- | --- | --- |
 | `same_texture`, `same_surface` | one 1080p30 H.264 file, seven times | seamless |
 | `mixed_texture`, `mixed_surface` | a different codec, frame rate or size at every cut | seamless |
+| `same_surface_control`, `mixed_surface_control`, `fast_surface_control`, `content_surface_control`, `one_decoder_surface_control` | as `same`, `mixed`, `fast`, `content` and `one_decoder`, on SurfaceView with `surfaceControlLayers` | seamless, or hard with one decoder |
 | `high_fps_texture`, `high_fps_surface` | 60 fps H.264, HEVC and VP9, 50 fps H.264, and one 120 fps clip | seamless. Every clip has to play at its own speed and show at least 75% of the frames the display can show of it. The 120 fps clip may be refused instead, if no decoder declares it. |
 | `fast_texture`, `fast_surface` | one-second clips back to back | seamless |
 | `content_texture`, `content_surface` | images and a page between videos | |

@@ -12,7 +12,7 @@ Playback
 
 - Cuts with no gap: the next asset is loaded and waiting, paused on its first frame, before the current one ends. Video, images and pages each keep two slots and swap them in one UI frame.
 - Mixed content in one playlist: video (MP4, WebM, HLS, DASH, RTSP), images, web pages, the app's own Compose UI, and a TV's HDMI inputs.
-- TextureView or SurfaceView for video, with hard cuts on devices that can't open a second decoder, and a mode that reuses one decoder across clips encoded alike.
+- TextureView or SurfaceView for video, with an option that gives each decoder a SurfaceView layer of its own for devices that leak memory when a decoder changes surface, with hard cuts on devices that can't open a second decoder, and a mode that reuses one decoder across clips encoded alike.
 - Rotation by 90, 180 or 270 degrees without changing the composable's layout bounds.
 - Background audio on a channel of its own, gapless from track to track, with each track's tags and cover art.
 

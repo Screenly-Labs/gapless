@@ -196,7 +196,7 @@ It is off by default because it trades some things away, and how much depends on
 - Video sits beneath every view in the window, whichever player it is in, so two players of video on
   `SurfaceView`s must not overlap, and a page or image can be laid over a video but not the other way round.
 - On a Fire TV Stick 4K every clip leaks 1 to 2 MB of video memory that only a reboot returns ([androidx/media#3634](https://github.com/androidx/media/issues/3634)).
-  Keep `TextureView` there.
+  Keep `TextureView` there, or turn on `surfaceControlLayers` (below).
 - The picture isn't in screenshots taken from inside the app (`PixelCopy` of the window, or drawing the view
   to a bitmap): the video is black there. An app that captures its screen for proof of play or monitoring
   needs `TextureView`, or a system screenshot (`adb shell screencap`, `MediaProjection`).
@@ -214,3 +214,25 @@ not yet tried for making these cuts faster.
 
 Turn it on for 4K video on a device that can't scale it through the GPU, or for a player that plays only
 videos next to a busy page, and when the device's cuts look right with it.
+
+### SurfaceControl layers
+
+`GaplessVideoConfig(surfaceView = true, surfaceControlLayers = true)` keeps the one `SurfaceView` but gives
+each of the player's two ExoPlayers a layer of its own under it, a child `SurfaceControl`, that its
+decoder draws on for as long as the player lives. A gapless cut is one transaction that shows the next
+clip's layer and hides the other; a hard cut keeps the outgoing clip's last frame up until the new
+decoder draws. When an image or page takes over, the layers are detached from the view and attached
+again when video comes back, so no decoder ever changes surface. It needs Android 10; below that the
+option is ignored.
+
+Without it, a staged clip's decoder is moved onto the `SurfaceView` at its cut, and that move is what
+some devices get wrong. Use it on a device that loses memory on SurfaceView, like the Fire TV Stick 4K.
+On that stick (MediaTek MT8696, Android 11) it stopped the leak, and its cuts were earlier than with the shared view (59 ms late at the median
+for H.264 against 80, and 58 against 73 with mixed codecs) and lost fewer frames at a clip's start.
+
+Don't use it on MediaTek TVs. A decoder that draws on a layer of its own takes the hardware video plane
+there, the plane closes at every other cut, and the screen blinks black. The shared view avoids that by
+moving decoders onto the view only once they exist.
+
+Try it on any other device before shipping it: watch some cuts for a blink, and run a soak to see free
+memory hold.

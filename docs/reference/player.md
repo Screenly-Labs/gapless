@@ -17,6 +17,7 @@ GaplessPlayer(
         targetBufferBytes                   = 64 * 1024 * 1024,
         surfaceView                         = true, // off by default; see "Video beside a web page"
         reuseDecoder                        = true, // off by default; see "Reusing one decoder"
+        surfaceControlLayers                    = true, // off by default; see "SurfaceControl layers"
     ),
     webConfig    = GaplessWebConfig(           // optional; shown with non-default values
         enableChromeDebugging  = true,         // enable for development builds

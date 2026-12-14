@@ -259,11 +259,17 @@ each cut to the 720p clip, and the screen blinked black, confirmed by eye. Not k
 usage that lets buffers move to the SurfaceView is the same thing that selects the plane, so the two
 can't be had together this way.
 
+### One child `SurfaceControl` layer per player: no restart, but it blinks
+
+Each player drew on a child `SurfaceControl` layer of its own under the SurfaceView, and a cut was one
+transaction that showed one layer and hid the other, as in Media3's surface demo. No decoder changed
+surface. The next frame came 29 ms after each cut, but a decoder on such a layer takes the hardware video
+plane, which closed (`MS_Video_Disp_Close`) at every other cut, 42 times in 41 cuts, and the screen blinked
+black, confirmed by eye. Not usable on this TV. It is kept as the `surfaceControlLayers` option for devices
+without such a plane, like the Fire TV Stick 4K, where it stops a memory leak.
+
 ## Ideas not tried
 
-- One child `SurfaceControl` per player under the SurfaceView, cut by a transaction that swaps which is
-  visible. No decoder changes surface at a cut, so the TV's restart after a staged handover would go. This
-  is the design of Media3's surface demo. How the TV's decoder treats such a surface is unknown.
 - On a hard cut, load the next clip into the player that already has the surface, with no `stop()`, so its
   decoder is flushed and reused. Saves the roughly 125 ms of creating a decoder. Needs `getCodecMaxValues`
   overridden so that a larger clip can reuse the decoder, and gives up opening the source ahead.

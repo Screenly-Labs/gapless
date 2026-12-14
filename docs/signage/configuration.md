@@ -26,7 +26,9 @@ What SurfaceView costs:
 - On some chips (Amlogic, MediaTek) it drops more frames with mixed codecs.
 - Screenshots show it as black, since the video isn't in the app's window. This matters for proof-of-play.
 - On MediaTek TVs closing the hardware video plane can blank the screen for a moment; see [SurfaceView cuts](../surfaceview-cuts.md).
-- On a Fire TV Stick 4K it leaks video memory, 1 to 2 MB a clip, held until the device reboots ([androidx/media#3634](https://github.com/androidx/media/issues/3634)). Use TextureView there.
+- On a Fire TV Stick 4K it leaks video memory, 1 to 2 MB a clip, held until the device reboots ([androidx/media#3634](https://github.com/androidx/media/issues/3634)). Use TextureView there, or add `surfaceControlLayers = true`, which gives each decoder a surface of its own that it never leaves.
+
+If a device loses free memory on SurfaceView that a reboot only brings back, try `surfaceControlLayers = true` before giving up on SurfaceView. It fixes the leak on the Fire TV Stick 4K, but it makes MediaTek TVs blink at cuts, so it's an option per device, not a default. Watch a few cuts and run a soak with it on the device you ship.
 
 ## Screens in step
 

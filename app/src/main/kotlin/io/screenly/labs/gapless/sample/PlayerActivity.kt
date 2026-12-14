@@ -64,6 +64,7 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_AUDIO = "audio"
         const val EXTRA_AUDIO_VOLUME = "audio_volume"
         const val EXTRA_SURFACE = "surface"
+        const val EXTRA_SURFACE_CONTROL_LAYERS = "surfaceControlLayers"
         const val EXTRA_RTSP_TCP = "rtspTcp"
         const val EXTRA_URL_MS = "urlMs"
         const val EXTRA_HOLD_MS = "holdMs"
@@ -289,6 +290,8 @@ class PlayerActivity : ComponentActivity() {
         enableDecoderFallback = intent.getBooleanExtra(EXTRA_FALLBACK, false),
         // Video on SurfaceViews, which a busy page can't slow down. Only when not rotated.
         surfaceView = intent.getBooleanExtra(EXTRA_SURFACE, false),
+        // true, with surface: each player draws on a layer of its own (Fire TV Stick 4K).
+        surfaceControlLayers = intent.getBooleanExtra(EXTRA_SURFACE_CONTROL_LAYERS, false),
         // true: a file after a file plays on the same decoder when it can.
         reuseDecoder = intent.getBooleanExtra(EXTRA_REUSE, false),
         // maxBufferMs >= the clip length so ExoPlayer can preload the next clip across the
