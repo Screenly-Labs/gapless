@@ -29,6 +29,7 @@ WARMUP_S = 600  # Memory trends skip the first ten minutes, while caches fill.
 LINE = re.compile(r"^(\d\d-\d\d) (\d\d:\d\d:\d\d\.\d+) ([VDIWEF])/([^(]+)\(\s*(\d+)\): (.*)$")
 LOG_SILENCE_S = 30  # at least twice the longest asset, so only a log with gaps has one
 STARTED = re.compile(r"Started: (\S+) \[[^\]]+\](?: cut \S+)?, began (-?\d+)ms before this event")
+LATENCY = re.compile(r"cut latency (\d+)ms")  # Started.cutLatencyMs, on the sample app's Started line
 NAMED_PLAYER = re.compile(r"^\[(\w+)\] (.*)$")  # "[left] Started: ..." with two players
 SLOT_ERROR = re.compile(r"^Slot \d+ \(([^)]*)\): (ERROR_CODE_\w+)")
 LIMIT = re.compile(r"^DecoderLimitReached: (\S+), limit (\d+), (not played|played over the limit)")
@@ -114,6 +115,9 @@ def summarize(run):
     fatal_at = None  # A FATAL EXCEPTION line waiting for the "Process:" line that names the app.
     starts = defaultdict(list)  # player -> (start time, asset id)
     failures = defaultdict(list)  # player -> times of errors, which hold the schedule up on purpose
+    # Started.cutLatencyMs by kind of cut. A hard cut is known from the engine's own "hard cut" line,
+    # logged as the cut is made, so the next Started of that clip is the hard cut's.
+    latencies, pending_hard = defaultdict(list), Counter()
     ended = 0  # Ended lines: a complete log never has more of them than Started lines
     player_lines = []  # times of the library's own lines, to find stretches the log lost
     log_path = os.path.join(run, "logcat.txt")
@@ -144,6 +148,9 @@ def summarize(run):
             lim = LIMIT.match(msg)
             if s:
                 started[s.group(1)] += 1
+                lat = LATENCY.search(msg)
+                if lat:
+                    latencies[cut_kind(s.group(1), assets, pending_hard)].append(int(lat.group(1)))
                 starts[side].append((parse_time(day, clock, year) - int(s.group(2)) / 1000, s.group(1)))
             elif lim:
                 limit = int(lim.group(2))
@@ -169,6 +176,7 @@ def summarize(run):
             hard_cut = HARD_CUT.match(msg)
             if hard_cut:
                 hard_cuts[hard_cut.group(2)] += 1
+                pending_hard[hard_cut.group(1)] += 1
             slot_error = SLOT_ERROR.match(msg)
             if slot_error:
                 # Every error a player reported, most of which the engine retried without the host
@@ -321,6 +329,20 @@ def summarize(run):
 
     holds.sort()
     q = lambda f: holds[min(len(holds) - 1, int(f * len(holds)))]
+    if latencies:
+        p("## Cut latency")
+        p("")
+        p("How long each cut took to reach the screen, from the library making it to the first frame "
+          "(Started.cutLatencyMs). During a hard cut that's how long the last frame stays up.")
+        p("")
+        p("| Cut | Count | Median | 95th percentile | Worst |")
+        p("| --- | --- | --- | --- | --- |")
+        for kind in CUT_KINDS:
+            v = sorted(latencies.get(kind, []))
+            if v:
+                at = lambda f: v[min(len(v) - 1, int(f * len(v)))]
+                p(f"| {kind} | {len(v)} | {at(0.5)} ms | {at(0.95)} ms | {v[-1]} ms |")
+        p("")
     if holds:
         p("## Hold at video cuts")
         p("")
@@ -391,9 +413,39 @@ def summarize(run):
         plane_closed=plane["closed"],
         cuts=len(holds), hold_median=q(0.5) if holds else None, hold_p95=q(0.95) if holds else None,
         hold_worst=holds[-1] if holds else None,
+        hard_latency=latency_summary(latencies.get(HARD_CUT_KIND)),
         peak_memory_mb=mb("pss_kb", max), least_free_memory_mb=mb("memavail_kb", min),
     )
     return "\n".join(out), facts
+
+
+HARD_CUT_KIND = "video, hard cut"
+CUT_KINDS = ["video, staged", HARD_CUT_KIND, "image", "web page", "other"]
+
+
+def cut_kind(asset_id, assets, pending_hard):
+    """The kind of cut a Started line is for, taking a waiting hard cut of that clip if there is one."""
+    if pending_hard[asset_id] > 0:
+        pending_hard[asset_id] -= 1
+        return HARD_CUT_KIND
+    asset = assets.get(asset_id) or {}
+    mime = (asset.get("mimeType") or "").lower()
+    if mime.startswith("video/") or mime in ("application/x-mpegurl", "application/dash+xml") \
+            or (asset.get("uri") or "").startswith("rtsp:"):
+        return "video, staged"
+    if mime.startswith("image/"):
+        return "image"
+    if mime.startswith("text/html") or asset_id.startswith("web_"):
+        return "web page"
+    return "other"
+
+
+def latency_summary(values):
+    """(median, 95th percentile) of a list of latencies, or None."""
+    if not values:
+        return None
+    v = sorted(values)
+    return v[min(len(v) - 1, len(v) // 2)], v[min(len(v) - 1, int(0.95 * len(v)))]
 
 
 def main():

@@ -70,6 +70,8 @@ A warning is something the device may simply not manage. Report it, and say what
 
 The hold at a cut is how long after a clip's scheduled end the next asset began. Compare `texture` with `surface` on the same device: that difference is what tells an integrator which video path to use.
 
+The hard cut latency is `Started.cutLatencyMs` for the video hard cuts: how long the last frame stayed up while the next clip's decoder opened and drew. Each scenario's `summary.md` has the latency of every kind of cut (staged video, hard cut, image, web page), so "how fast are hard cuts on this device" is read there, not worked out from the log.
+
 A pass means the logs are clean. It doesn't mean the picture is right: a stale frame, a wrong size or a blink leaves no trace in the log. If the person can see the screen, ask them to watch a few cuts, or make a recording.
 
 ## Soak

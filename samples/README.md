@@ -212,6 +212,7 @@ The summary covers:
 - starts and errors per asset, flagging errors on working assets
 - what the video engine had to do: hard cuts after a second decoder failed, decoders lost or taken by another player, stalls, the errors it retried, clips played over the decoder limit or refused by it, and on MediaTek TVs how often the hardware video plane opened and closed
 - the hold at each video cut
+- how long each kind of cut took to reach the screen: staged video, video hard cut, image, web page
 - the first, last, highest and hourly trend of every resource
 
 Set `ANDROID_SERIAL` to pick the device and `SOAK_PLAYLIST` to play another playlist, for example `SOAK_PLAYLIST=websites`. `SOAK_EXTRAS` holds the launch extras and picks the mode under test. It replaces the default `--ef volume 0`, so repeat that if the run should stay muted:
@@ -220,7 +221,7 @@ Set `ANDROID_SERIAL` to pick the device and `SOAK_PLAYLIST` to play another play
 SOAK_EXTRAS="--ef volume 0 --ez surface true --ei players 2 --ei decoders 2" samples/soak/soak.sh 8
 ```
 
-With two players the counts add both players up, and the hold at a cut is measured inside each player. The script grants the app permission to draw over other apps, so its watchdog can reopen the player after a kill. The computer has to stay on and on the device's network for the whole run.
+With two players the counts add both players up, and the hold at a cut is measured inside each player. The summary also gives each cut's latency (`Started.cutLatencyMs`, which the sample app logs on every `Started` line) by kind of cut: staged video, video hard cut, image and web page. A hard cut is recognized from the engine's own "hard cut" log line for that clip. The script grants the app permission to draw over other apps, so its watchdog can reopen the player after a kill. The computer has to stay on and on the device's network for the whole run.
 
 ## Checking a device
 

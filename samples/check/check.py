@@ -90,9 +90,10 @@ def main():
         failed += bool(fail)
         warned += bool(warn) and not fail
         hold = "n/a" if f["hold_median"] is None else f"{f['hold_median']:.0f} / {f['hold_p95']:.0f} ms"
+        hard = "n/a" if f["hard_latency"] is None else f"{f['hard_latency'][0]} / {f['hard_latency'][1]} ms"
         memory = "n/a" if f["peak_memory_mb"] is None else f"{f['peak_memory_mb']:.0f} MB"
         rows.append(f"| {name} | {'FAIL' if fail else 'warn' if warn else 'pass'} | {f['started']} | "
-                    f"{f['cuts']} | {hold} | {memory} |")
+                    f"{f['cuts']} | {hold} | {hard} | {memory} |")
         details.append(f"- {name}: `--es playlist {playlist} {extras}`, {minutes} min")
         details += [f"  - FAIL: {x}" for x in fail] + [f"  - warning: {x}" for x in warn]
 
@@ -103,14 +104,17 @@ def main():
           f"{device.get('chipset', '?')}, {device.get('memory_mb', '?')} MB of memory, display "
           f"{device.get('display', '?')}. Library at {device.get('commit', '?')}, {device.get('date', '?')}.")
     print()
-    print("| Scenario | Result | Assets started | Video cuts | Hold at cuts (median / 95th) | Peak player memory |")
-    print("| --- | --- | --- | --- | --- | --- |")
+    print("| Scenario | Result | Assets started | Video cuts | Hold at cuts (median / 95th) "
+          "| Hard cut latency (median / 95th) | Peak player memory |")
+    print("| --- | --- | --- | --- | --- | --- | --- |")
     print("\n".join(rows))
     print()
     print("\n".join(details))
     print()
-    print("The hold at a cut is how long after a clip's scheduled end the next asset began. "
-          "Each scenario's folder has its full `summary.md` and `logcat.txt`.")
+    print("The hold at a cut is how long after a clip's scheduled end the next asset began. The hard cut "
+          "latency is how long a video hard cut took from being made to its first frame, while the last "
+          "frame stayed up. Each scenario's `summary.md` has the latency of every kind of cut, and its "
+          "`logcat.txt` the log.")
     sys.exit(1 if failed else 0)
 
 

@@ -69,7 +69,8 @@ class PlaylistRunner(
             is GaplessEvent.Started -> {
                 log(
                     "Started: ${event.asset.id} [${event.playbackId}] cut ${event.cutId}, " +
-                        "began ${System.currentTimeMillis() - event.timestamp}ms before this event",
+                        "began ${System.currentTimeMillis() - event.timestamp}ms before this event, " +
+                        "cut latency ${event.cutLatencyMs?.let { "${it}ms" } ?: "unknown"}",
                 )
                 awaiting = null
                 timerJob?.cancel()
