@@ -113,6 +113,12 @@ data class Scenario(
         private fun uhdMixed() = playlist("h264_1080p30", "hevc_2160p30", "h264_1080p30", "h264_2160p30", "hevc_2160p30", "h264_1080p30")
 
         /**
+         * 4K clips and pages in turn: each page loads while a 4K clip plays, and each clip is staged
+         * while a page shows, so the frames a 4K clip loses to a page loading behind it are counted.
+         */
+        private fun uhdPages() = playlist("hevc_2160p30", "page_timer", "h264_2160p30", "page_script", "hevc_2160p30", "page_timer", "h264_2160p30")
+
+        /**
          * 4K in shapes other than 3840x2160, between 1080p clips and back to back: cinema 4K,
          * portrait and ultrawide.
          */
@@ -409,6 +415,8 @@ data class Scenario(
             Scenario("uhd_surface", surface, listOf(uhd()), needs = setOf("hevc_2160p30", "h264_2160p30")),
             Scenario("uhd_unsized_texture", texture, listOf(uhd(sized = false)), needs = setOf("hevc_2160p30", "h264_2160p30")),
             Scenario("uhd_mixed_texture", texture, listOf(uhdMixed()), needs = setOf("hevc_2160p30", "h264_2160p30")),
+            Scenario("uhd_pages_texture", texture, listOf(uhdPages()), needs = setOf("hevc_2160p30", "h264_2160p30")),
+            Scenario("uhd_pages_surface", surface, listOf(uhdPages()), needs = setOf("hevc_2160p30", "h264_2160p30")),
             Scenario("uhd_shapes_texture", texture, listOf(uhdShapes()), failing = shapes, needs = setOf("hevc_2160p30"), check = shapesPlayOrAreRefused),
             Scenario("uhd_shapes_surface", surface, listOf(uhdShapes()), failing = shapes, needs = setOf("hevc_2160p30"), check = shapesPlayOrAreRefused),
             // A clip no decoder declares it can play: refused at once, or tried when asked to be.
