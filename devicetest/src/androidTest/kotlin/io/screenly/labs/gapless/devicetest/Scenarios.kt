@@ -113,6 +113,10 @@ class Scenarios {
     @Quick
     @Test fun uhd_mixed_texture() = check("uhd_mixed_texture")
 
+    @Test fun uhd_pages_texture() = check("uhd_pages_texture")
+
+    @Test fun uhd_pages_surface() = check("uhd_pages_surface")
+
     @Test fun uhd_shapes_texture() = check("uhd_shapes_texture")
 
     @Test fun uhd_shapes_surface() = check("uhd_shapes_surface")
