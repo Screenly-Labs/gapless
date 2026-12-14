@@ -266,7 +266,7 @@ transaction that showed one layer and hid the other, as in Media3's surface demo
 surface. The next frame came 29 ms after each cut, but a decoder on such a layer takes the hardware video
 plane, which closed (`MS_Video_Disp_Close`) at every other cut, 42 times in 41 cuts, and the screen blinked
 black, confirmed by eye. Not usable on this TV. It is kept as the `surfaceControlLayers` option for devices
-without such a plane, like the Fire TV Stick 4K, where it stops a memory leak.
+that don't do this, like the Fire TV Stick 4K (also MediaTek), where it stops a memory leak.
 
 ## Ideas not tried
 

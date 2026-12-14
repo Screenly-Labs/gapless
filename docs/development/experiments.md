@@ -68,7 +68,7 @@ Kept as an option, `surfaceControlLayers`: each player draws on a child `Surface
 
 Two plain SurfaceViews would also keep each decoder on one surface, but alpha doesn't hide a SurfaceView on Android 11 (the staged one had to be moved off the screen), two view changes don't land in one frame, and a SurfaceView that leaves the screen destroys its surface, so leaving video for an image would move the decoders again.
 
-On a MediaTek TV on Android 14 the layers cut as fast, but a decoder drawing on a layer of its own takes the hardware video plane, which closed at every other cut, and the screen blinked, confirmed by eye. So it isn't the default, and the docs tell apps to leave it off on MediaTek TVs.
+On a MediaTek TV on Android 14 the layers cut as fast, but a decoder drawing on a layer of its own takes the hardware video plane, which closed at every other cut, and the screen blinked, confirmed by eye. The stick has a MediaTek chip too, so it depends on the device, not the chip maker. So it isn't the default, and the docs tell apps to leave it off on a device that blinks.
 
 Two traps the probes hit: a muted clip played with its audio track on waits about 185 ms for the audio output before its first frame moves (the engine turns the track off for muted clips), and a staged clip on a SurfaceView hidden only by alpha shows its first frame for the whole wait before its cut.
 

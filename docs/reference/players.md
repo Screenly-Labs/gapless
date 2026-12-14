@@ -230,9 +230,11 @@ some devices get wrong. Use it on a device that loses memory on SurfaceView, lik
 On that stick (MediaTek MT8696, Android 11) it stopped the leak, and its cuts were earlier than with the shared view (59 ms late at the median
 for H.264 against 80, and 58 against 73 with mixed codecs) and lost fewer frames at a clip's start.
 
-Don't use it on MediaTek TVs. A decoder that draws on a layer of its own takes the hardware video plane
-there, the plane closes at every other cut, and the screen blinks black. The shared view avoids that by
-moving decoders onto the view only once they exist.
+On some devices it causes black blinks or gaps at cuts. On a TV with a MediaTek T56 chip (Android 14), a
+decoder that draws on a layer of its own takes the hardware video plane, the plane closes at every other
+cut, and the screen blinks black. The Fire TV Stick 4K, also MediaTek, doesn't do this, so it depends on
+the device, not the chip maker. The shared view avoids it by moving decoders onto the view only once they
+exist, so leave the option off on a device that blinks.
 
 On an Amlogic S4 stick (Android 11) its cuts were earlier than with the shared view too, 69 ms late at
 the median against 110. Try it on any other device before shipping it: watch some cuts for a blink, and run a soak to see free
