@@ -84,6 +84,7 @@ data class Scenario(
     companion object {
         private val texture = GaplessVideoConfig()
         private val surface = GaplessVideoConfig(surfaceView = true)
+        private val surfaceControl = GaplessVideoConfig(surfaceView = true, surfaceControlLayers = true)
 
         private fun playlist(
             vararg names: String,
@@ -347,6 +348,11 @@ data class Scenario(
             Scenario("same_surface", surface, listOf(same()), videoCuts = seamless),
             Scenario("mixed_texture", texture, listOf(mixed()), videoCuts = seamless, needs = setOf("hevc_1080p30", "vp9_1080p30")),
             Scenario("mixed_surface", surface, listOf(mixed()), videoCuts = seamless, needs = setOf("hevc_1080p30", "vp9_1080p30")),
+            Scenario("same_surface_control", surfaceControl, listOf(same()), videoCuts = seamless),
+            Scenario("mixed_surface_control", surfaceControl, listOf(mixed()), videoCuts = seamless, needs = setOf("hevc_1080p30", "vp9_1080p30")),
+            Scenario("content_surface_control", surfaceControl, listOf(content()), needs = setOf("hevc_1080p30")),
+            Scenario("fast_surface_control", surfaceControl, listOf(fast()), videoCuts = seamless),
+            Scenario("one_decoder_surface_control", surfaceControl, listOf(same()), maxVideoDecoders = 1, videoCuts = hard),
             Scenario("high_fps_texture", texture, listOf(highFrameRates()), videoCuts = seamless, failing = setOf("h264_1080p120"), needs = setOf("hevc_1080p60", "vp9_1080p60"), check = highFrameRatesHold),
             Scenario("high_fps_surface", surface, listOf(highFrameRates()), videoCuts = seamless, failing = setOf("h264_1080p120"), needs = setOf("hevc_1080p60", "vp9_1080p60"), check = highFrameRatesHold),
             Scenario("fast_texture", texture, listOf(fast()), videoCuts = seamless),

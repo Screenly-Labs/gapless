@@ -2,6 +2,7 @@ package io.screenly.labs.gapless.internal.video
 
 import io.screenly.labs.gapless.GaplessEvent
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -184,7 +185,12 @@ internal class DualVideoStateMachine(
     // --- The parts ---
 
     private val surfaces: VideoSurfaces =
-        if (surfaceView) SharedSurface(context, slots, handler) else TextureSurfaces(context)
+        when {
+            surfaceView && config.surfaceControlLayers && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                SurfaceControlLayers(context)
+            surfaceView -> SharedSurface(context, slots, handler)
+            else -> TextureSurfaces(context)
+        }
 
     private val starts = StartWatch(
         slots,
@@ -1067,6 +1073,7 @@ internal class DualVideoStateMachine(
             it.clearVideoSurface()
             it.release()
         }
+        surfaces.release()
         playbackThreads.forEach { it.quit() }
     }
 

@@ -58,10 +58,19 @@ On the Fire stick, gapless on a SurfaceView lost video memory below the app: in 
 | `MediaCodec` on a TextureView, a SurfaceView or no surface | 1,360 to 1,510 | none |
 | Gapless, SurfaceView, `reuseDecoder`, six clips of different formats | 287 | about 200 MB |
 | Two SurfaceViews, each player created on its own view and shown with alpha at its cut | 106 (cut short by the screensaver) | none |
+| One SurfaceView with a child `SurfaceControl` layer per player, swapped by one transaction | 101 in 5 minutes | none |
 
 The Xiaomi stick runs the same loops without losing anything. So the leak needs ExoPlayer's renderer path and a decoder that starts on the placeholder and moves to a SurfaceView; the same `MediaCodec` calls on their own don't do it. Media3's `codecNeedsSetOutputSurfaceWorkaround` lists other Fire models but not AFTKM. Reported as [androidx/media#3634](https://github.com/androidx/media/issues/3634).
 
-Not changed in the library: forcing that workaround, or preparing only on the view, would turn every SurfaceView cut into a hard cut. The advice is TextureView on that stick. Two SurfaceViews, one per player, looked clean in the short run and is worth a full run before it's considered as an option.
+Not changed in the library: forcing that workaround, or preparing only on the view, would turn every SurfaceView cut into a hard cut.
+
+Kept as an option, `surfaceControlLayers`: each player draws on a child `SurfaceControl` layer of its own under the one SurfaceView, for as long as it lives, and a cut is one transaction that shows one layer and hides the other. No decoder changes surface, and when an image or page takes over the layers are detached from the view rather than destroyed. In a one-hour soak on the stick from a fresh boot (681 assets, the soak playlist, muted) free memory held at 470 to 560 MB after the first ten minutes and kernel memory at 290 to 330 MB, where the shared view lost about 400 MB in 25 minutes. Its cuts were also earlier: 59 ms late at the median for H.264 against 80 with the shared view, and 58 against 73 with mixed codecs.
+
+Two plain SurfaceViews would also keep each decoder on one surface, but alpha doesn't hide a SurfaceView on Android 11 (the staged one had to be moved off the screen), two view changes don't land in one frame, and a SurfaceView that leaves the screen destroys its surface, so leaving video for an image would move the decoders again.
+
+On a MediaTek TV on Android 14 the layers cut as fast, but a decoder drawing on a layer of its own takes the hardware video plane, which closed at every other cut, and the screen blinked, confirmed by eye. So it isn't the default, and the docs tell apps to leave it off on MediaTek TVs.
+
+Two traps the probes hit: a muted clip played with its audio track on waits about 185 ms for the audio output before its first frame moves (the engine turns the track off for muted clips), and a staged clip on a SurfaceView hidden only by alpha shows its first frame for the whole wait before its cut.
 
 ## Moved to the app
 

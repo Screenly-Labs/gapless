@@ -28,6 +28,16 @@ class Scenarios {
 
     @Test fun mixed_surface() = check("mixed_surface")
 
+    @Test fun same_surface_control() = check("same_surface_control")
+
+    @Test fun mixed_surface_control() = check("mixed_surface_control")
+
+    @Test fun content_surface_control() = check("content_surface_control")
+
+    @Test fun fast_surface_control() = check("fast_surface_control")
+
+    @Test fun one_decoder_surface_control() = check("one_decoder_surface_control")
+
     @Test fun high_fps_texture() = check("high_fps_texture")
 
     @Test fun high_fps_surface() = check("high_fps_surface")

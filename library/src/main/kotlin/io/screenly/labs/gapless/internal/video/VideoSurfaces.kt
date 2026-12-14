@@ -19,7 +19,7 @@ internal interface VideoSurfaces {
     /** The view of slot 0 and of slot 1. The same view twice when the slots share one. */
     val views: Array<View>
 
-    /** Both slots draw on one view, taking turns. */
+    /** Both slots are shown through one SurfaceView, laid out for whichever slot is active. */
     val shared: Boolean
 
     /** [player] has just been built for [slot], or rebuilt. */
@@ -87,6 +87,9 @@ internal interface VideoSurfaces {
      * the other slot gets the other view.
      */
     fun settle(active: Int) = Unit
+
+    /** The engine is gone, its players released. */
+    fun release() = Unit
 }
 
 /**
