@@ -63,6 +63,16 @@ class AudioChannelTest {
     }
 
     @Test
+    fun `a collector that starts late gets the latest event, so it can still stage the next track`() = runTest(UnconfinedTestDispatcher()) {
+        channel.play(track("a"))
+        engine.start() // while the app's collector was paused, as with the screen off
+        val late = mutableListOf<GaplessAudioEvent>()
+        val job = launch { channel.events.collect { late += it } }
+        assertEquals(listOf("Started a"), late.map { "${it.javaClass.simpleName} ${it.track.id}" })
+        job.cancel()
+    }
+
+    @Test
     fun `a staged track follows the current one, which completes`() = runChannel {
         channel.play(track("a"))
         engine.start()

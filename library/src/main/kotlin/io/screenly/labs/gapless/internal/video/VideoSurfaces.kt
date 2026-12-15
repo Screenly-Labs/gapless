@@ -1,8 +1,12 @@
 package io.screenly.labs.gapless.internal.video
 
 import android.content.Context
+import android.graphics.SurfaceTexture
+import android.os.Build
 import android.os.Handler
+import android.util.Log
 import android.view.Choreographer
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
@@ -87,6 +91,12 @@ internal interface VideoSurfaces {
      * the other slot gets the other view.
      */
     fun settle(active: Int) = Unit
+
+    /**
+     * [slot]'s player hung and was released without its codec letting go, which may never happen:
+     * the player built next for it needs a surface the old codec isn't connected to.
+     */
+    fun onPlayerHung(slot: Int) = Unit
 
     /** The engine is gone, its players released. */
     fun release() = Unit
@@ -216,6 +226,18 @@ internal class TextureSurfaces(context: Context) : VideoSurfaces {
         drawsOn[slot] = view
     }
 
+    // The view keeps its place; its SurfaceTexture, which the hung codec is connected to, is
+    // swapped for a new one, which the next bind gives the new player.
+    override fun onPlayerHung(slot: Int) {
+        val view = views[drawsOn[slot].takeIf { it >= 0 } ?: return] as TextureView
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !view.isAvailable) return
+        try {
+            view.setSurfaceTexture(SurfaceTexture(false))
+        } catch (e: RuntimeException) {
+            Log.w(VIDEO_TAG, "Slot $slot: couldn't give the view a new texture: $e")
+        }
+    }
+
     override fun onDecoderInitialized(slot: Int, decoderName: String) = Unit
     override fun onDecoderReleased(slot: Int) = Unit
     override fun onReady(slot: Int) = false
@@ -264,6 +286,29 @@ internal class SharedSurface(
     // Per slot: the next frame released is the one the staged clip was paused on, drawn on the
     // surface it has just been given. Set on the main thread, cleared on the playback thread.
     private val stillNext = arrayOf(AtomicBoolean(false), AtomicBoolean(false))
+
+    // The view's surface goes when the activity stops (a TV's standby, an input switch). Where the
+    // device can't keep a decoder on a placeholder meanwhile, the decoder goes too and lets go of
+    // the view, and the player stays ready, so nothing would attach it again when the surface comes
+    // back: the clip would play on unseen until the stall watch restarted it.
+    private val holderCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+            val slot = owner
+            if (slot >= 0 && this@SharedSurface.holder != slot && !slots.released) attach(slot)
+        }
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+    }
+
+    init {
+        view.holder.addCallback(holderCallback)
+    }
+
+    override fun release() {
+        view.holder.removeCallback(holderCallback)
+    }
 
     // A new player has no decoder; it gets the surface once it has one.
     override fun onPlayerBuilt(slot: Int, player: ExoPlayer) {

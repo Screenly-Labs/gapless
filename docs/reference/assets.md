@@ -65,9 +65,11 @@ type.
 If your content source gives you MIME types, choosing the asset type from one is your mapping, for example
 `video/*` and the HLS, DASH and RTSP types to `Video`, `image/*` to `Image`, and `text/html` to `Web`.
 
-A blank `id` or `uri`, malformed `requestHeaders`, a video `mimeType` that isn't a video type, an
-out-of-range `volume`, a non-positive `durationMs`, `refreshIntervalMs` or `animationLoops`, or an empty
-`javaScriptOrigins` makes `prepareNext` and `play` throw `IllegalArgumentException`.
+A blank `id` or `uri`, malformed `requestHeaders` (a header name or value with anything but printable
+ASCII, or a line break), a video `mimeType` that isn't a video type, an out-of-range `volume`, a
+non-positive `animationLoops`, a `durationMs` or `startPositionMs` above about 31 years (10^12 ms; Media3
+overflows past it) or a non-positive `durationMs`, a `refreshIntervalMs` under one second, or an empty or
+malformed `javaScriptOrigins` makes `prepareNext` and `play` throw `IllegalArgumentException`.
 
 Sound is set per video with `volume`, and a video is muted unless you give it one. There's no separate
 mute flag: `volume = 0f` is mute. A muted video doesn't open an audio decoder or an audio output at all, so

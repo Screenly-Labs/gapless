@@ -25,6 +25,7 @@ GaplessPlayer(
         mixedContentMode       = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW,
         userAgent              = DESKTOP_UA,   // null (default) keeps the WebView's own
         configureWebView       = { view -> view.settings.allowFileAccess = true },
+        killHungRenderer       = false,        // on by default; see "A hung renderer and your own WebViews"
     ),
     decoders     = decoders,                   // optional; the decoder limits, shared with other players
 )
@@ -32,8 +33,34 @@ GaplessPlayer(
 
 A player shows one asset at a time. For several things on screen at once, use a controller and a player
 for each, laid out with Compose, and give them all the same `decoders`; see [Several players](players.md).
-`placement` is explained there too. Use one `GaplessPlayer` per controller: two on the same controller would
-split its commands between them.
+`placement` is explained there too. Use one `GaplessPlayer` per controller. When a second one is composed
+while the first still is, as in a `Crossfade`, `AnimatedContent` or an animated navigation between two
+screens that both show the controller, the newer one takes over: the first stops taking commands, and what
+it showed starts again on the new one, a video where it was.
+
+The video config's buffer settings are checked when the config is made, against what Media3 needs:
+`minBufferMs` at least `bufferForPlaybackMs` and `bufferForPlaybackAfterRebufferMs`, `maxBufferMs` at least
+`minBufferMs`, and none negative. `stallTimeoutMs` is 0 or less to turn the check off, or at least 1000;
+`targetBufferBytes` is 0 or less for Media3's limit, or at least 1 MB.
+
+Those buffers are on the app's Java heap, two of them for each player: keep 2 × `targetBufferBytes` × the
+number of players well under `Runtime.getRuntime().maxMemory()`, or a long high-bitrate clip can run the
+app out of memory hours after it starts. At 64 MB, two players can ask for 256 MB, more than many TVs give
+an app.
+
+If the player can't be built, which happens only when the device is out of memory or threads, it shows
+nothing and the controller reports a `PlaybackError` saying so, instead of the app crashing. New settings,
+or the player composed again, try again.
+
+### A hung renderer and your own WebViews
+
+From Android 10 the library kills a WebView renderer that has hung, one that stops painting and stops
+running scripts, and starts its pages on a new one. All the WebViews in an app share one renderer, and
+Android ends the whole app when a renderer is killed under a WebView that doesn't handle losing it in
+`WebViewClient.onRenderProcessGone`. If the app has WebViews of its own alive while the player runs, a
+settings page or one inside an ad, consent or help library, handle `onRenderProcessGone` in them (return
+true and drop the WebView), or set `killHungRenderer = false`. Off, a hung renderer is reported with a
+`PlaybackError` that says only restarting the app helps.
 
 When nothing is playing, the player draws nothing, and what is behind it shows: the window's background, or another player stacked beneath it.
 

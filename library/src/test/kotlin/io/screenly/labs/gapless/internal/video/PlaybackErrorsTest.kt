@@ -35,7 +35,6 @@ class PlaybackErrorsTest {
     @Test
     fun `failures retrying can't fix are reported at once`() {
         listOf(
-            PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK,
             PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
             PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
             PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
@@ -49,6 +48,11 @@ class PlaybackErrorsTest {
             PlaybackException.ERROR_CODE_DRM_UNSPECIFIED,
             PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED,
         ).forEach { assertEquals(ErrorAction.FATAL, classifyError(it), "code $it") }
+    }
+
+    @Test
+    fun `a renderer's failed runtime check is retried on a new player`() {
+        assertEquals(ErrorAction.RETRY, classifyError(PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK))
     }
 
     @Test

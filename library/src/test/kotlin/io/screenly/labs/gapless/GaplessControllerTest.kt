@@ -3,6 +3,7 @@ package io.screenly.labs.gapless
 import io.screenly.labs.gapless.internal.ContentSize
 import io.screenly.labs.gapless.internal.Framing
 import io.screenly.labs.gapless.internal.PlaybackItem
+import io.screenly.labs.gapless.internal.PlayerLink
 import io.screenly.labs.gapless.internal.PlayerCommand
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -1174,6 +1175,97 @@ class GaplessControllerTest {
         assertThrows<IllegalArgumentException> {
             controller.play(GaplessAsset.Web("w", "https://example.com", javaScriptOrigins = emptySet()))
         }
+    }
+
+    @Test
+    fun `values that would fail late, in Media3, a request or WebView, are refused at the call`() = runTest {
+        val controller = GaplessController(backgroundScope)
+        assertThrows<IllegalArgumentException> { controller.play(video("a").copy(durationMs = Long.MAX_VALUE)) }
+        assertThrows<IllegalArgumentException> { controller.play(video("a").copy(startPositionMs = Long.MAX_VALUE)) }
+        assertThrows<IllegalArgumentException> {
+            controller.play(GaplessAsset.Web("w", "https://example.com", refreshIntervalMs = 60))
+        }
+        assertThrows<IllegalArgumentException> {
+            controller.play(video("a").copy(requestHeaders = mapOf("X-Name" to "Andr\u00e9")))
+        }
+        for (origin in listOf("example.com", "https://example.com/", "https://example.com/path")) {
+            assertThrows<IllegalArgumentException>(origin) {
+                controller.play(GaplessAsset.Web("w", "https://example.com", javaScript = "1", javaScriptOrigins = setOf(origin)))
+            }
+        }
+        // A script whose page's own origin can't be read isn't given every origin instead.
+        assertThrows<IllegalArgumentException> {
+            controller.play(GaplessAsset.Web("w", "https:///no-host", javaScript = "1"))
+        }
+        controller.play(
+            GaplessAsset.Web("w", "https://example.com", javaScript = "1", javaScriptOrigins = setOf("https://*.example.com:8443", "*"))
+        )
+    }
+
+    @Test
+    fun `a page's script runs in its own origin even when java's URI parser can't read the address`() = runTest {
+        val h = Harness(this)
+        runCurrent()
+        val cases = mapOf(
+            "https://Dash.Example.com/d?q={a}" to "https://dash.example.com",
+            "http://grafana_1:3000/d/x" to "http://grafana_1:3000",
+            "https://example.com:443/a b" to "https://example.com",
+            "https://user@example.com:8443" to "https://example.com:8443",
+        )
+        for ((uri, origin) in cases) {
+            h.controller.prepareNext(GaplessAsset.Web("w", uri, javaScript = "1"))
+            runCurrent()
+            assertEquals(setOf(origin), (h.lastPrepared() as PlaybackItem.Web).javaScriptOrigins, uri)
+        }
+    }
+
+    @Test
+    fun `video settings Media3 would reject inside composition are refused when made`() {
+        assertThrows<IllegalArgumentException> { GaplessVideoConfig(minBufferMs = 500) }
+        assertThrows<IllegalArgumentException> { GaplessVideoConfig(maxBufferMs = 800) }
+        assertThrows<IllegalArgumentException> { GaplessVideoConfig(bufferForPlaybackMs = -1) }
+        assertThrows<IllegalArgumentException> { GaplessVideoConfig(stallTimeoutMs = 15) }
+        assertThrows<IllegalArgumentException> { GaplessVideoConfig(targetBufferBytes = 32) }
+        GaplessVideoConfig(stallTimeoutMs = 0, targetBufferBytes = 0)
+        GaplessVideoConfig(minBufferMs = 2_000, maxBufferMs = 2_000, bufferForPlaybackMs = 0, bufferForPlaybackAfterRebufferMs = 2_000)
+    }
+
+    private class FakeLink(private val isReady: (UUID) -> Boolean, var position: Pair<UUID, Long>? = null) : PlayerLink {
+        var stopped = false
+        override fun isReady(playbackId: UUID) = isReady.invoke(playbackId)
+        override fun videoPosition() = position
+        override fun standDown() {
+            stopped = true
+        }
+    }
+
+    @Test
+    fun `a second player composed over the first takes over, and the first leaving doesn't stop it`() = runTest {
+        val h = started(video("a"))
+        val playing = h.plays.last()
+        val first = FakeLink({ it in h.ready }, playing.playbackId to 3_000L)
+        h.controller.onPlayerAttached(first)
+        runCurrent()
+
+        // A crossfade composes the new screen's player before the old one leaves.
+        val second = FakeLink({ it in h.ready })
+        h.controller.onPlayerAttached(second)
+        runCurrent()
+        assertTrue(first.stopped)
+        val resumed = h.lastPrepared() as PlaybackItem.Video
+        assertEquals("a", resumed.assetId)
+        assertEquals(3_000L, resumed.startPositionMs)
+        h.ready += resumed.playbackId
+        settle()
+
+        val before = h.commands.size
+        h.controller.onPlayerDetached(null, first)
+        runCurrent()
+        assertTrue(h.commands.drop(before).none { it is PlayerCommand.Stop })
+        h.controller.prepareNext(video("b"))
+        runCurrent()
+        assertEquals("b", h.lastPrepared().assetId)
+        assertEquals("a", h.current?.id)
     }
 
     @Test

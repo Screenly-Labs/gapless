@@ -81,4 +81,13 @@ class FramingTest {
         assertThrows<IllegalArgumentException> { GaplessPlacement(x = 0.6f, width = 0.5f) }
         assertThrows<IllegalArgumentException> { GaplessPlacement(y = 0.9f, height = 0.2f) }
     }
+
+    @Test
+    fun `content too large for Compose to lay out is scaled down to the limit, keeping its shape`() {
+        // A 1920 x 1 page covering a 1920 x 1080 player would be 2,073,600 x 1080.
+        val (w, h) = contentBox(1920, 1080, ContentSize(1920f, 1f), GaplessFit.Cover)!!
+        assertEquals(MAX_LAYOUT_SIDE, w)
+        assertEquals(4, h)
+        assertEquals(MAX_LAYOUT_SIDE to 4096, contentBox(1920, 1080, ContentSize(70_000f, 35_000f), GaplessFit.Original))
+    }
 }

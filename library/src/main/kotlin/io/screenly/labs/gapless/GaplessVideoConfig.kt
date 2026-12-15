@@ -13,19 +13,21 @@ package io.screenly.labs.gapless
  * a software decoder supports play in software either way; this only decides what happens when the
  * first choice won't open.
  * @param minBufferMs Minimum duration of media to buffer before playback can start, in milliseconds.
- * @param maxBufferMs Maximum duration of media to buffer at any point, in milliseconds.
+ * At least [bufferForPlaybackMs] and [bufferForPlaybackAfterRebufferMs].
+ * @param maxBufferMs Maximum duration of media to buffer at any point, in milliseconds. At least [minBufferMs].
  * @param bufferForPlaybackMs Duration of media buffered before playback starts or resumes, in milliseconds.
  * @param bufferForPlaybackAfterRebufferMs Duration of media buffered to resume after a rebuffer, in milliseconds.
  * @param stallTimeoutMs How long the playing video may sit without advancing (stuck buffering a
  * stream, a hung decoder), or advance with no new frame on screen, before the player restarts it,
- * in milliseconds. Repeated stalls end in a [GaplessEvent.PlaybackError]. Zero or negative
- * disables the check. Separately, a video decoder that opens and draws nothing within 5 seconds
+ * in milliseconds, and at least 1000. Repeated stalls end in a [GaplessEvent.PlaybackError]. Zero or negative
+ * disables the check, except that a clip on screen whose decoder never opens is restarted after 20
+ * seconds. Separately, a video decoder that opens and draws nothing within 5 seconds
  * counts as one that failed to open, which is how many TV chips fail when their video memory runs
  * out.
  * @param targetBufferBytes The most media each player buffers, in bytes, whatever the durations
  * above allow. Buffers are on the Java heap, and there are two players, so this
  * bounds video memory at about twice this value. Defaults to 32 MB, about 5 seconds of 50 Mbps 4K.
- * Zero or negative uses Media3's own limit of up to about 144 MB per player.
+ * Zero or negative uses Media3's own limit of up to about 144 MB per player; otherwise at least 1 MB.
  * @param playBeyondDecoderCapabilities Off by default. A video whose size, frame rate or profile is
  * beyond what the device's decoder declares it can play, such as 4K H.264 on a decoder that
  * declares 1080p, fails at once with a [GaplessEvent.PlaybackError] instead of being tried. Such a
@@ -80,6 +82,33 @@ public data class GaplessVideoConfig(
     val reuseDecoder: Boolean = false,
     val surfaceControlLayers: Boolean = false,
 ) {
+    init {
+        // Media3's DefaultLoadControl throws on these while the player is built, inside
+        // composition; said here, at the call that made them.
+        require(bufferForPlaybackMs >= 0) { "bufferForPlaybackMs must be 0 or more, was $bufferForPlaybackMs" }
+        require(bufferForPlaybackAfterRebufferMs >= 0) {
+            "bufferForPlaybackAfterRebufferMs must be 0 or more, was $bufferForPlaybackAfterRebufferMs"
+        }
+        require(minBufferMs >= bufferForPlaybackMs && minBufferMs >= bufferForPlaybackAfterRebufferMs) {
+            "minBufferMs ($minBufferMs) must be at least bufferForPlaybackMs ($bufferForPlaybackMs) and " +
+                "bufferForPlaybackAfterRebufferMs ($bufferForPlaybackAfterRebufferMs)"
+        }
+        require(maxBufferMs >= minBufferMs) { "maxBufferMs ($maxBufferMs) must be at least minBufferMs ($minBufferMs)" }
+        require(stallTimeoutMs <= 0 || stallTimeoutMs >= MIN_STALL_TIMEOUT_MS) {
+            "stallTimeoutMs must be 0 or less to turn the check off, or at least $MIN_STALL_TIMEOUT_MS ms, was $stallTimeoutMs"
+        }
+        require(targetBufferBytes <= 0 || targetBufferBytes >= MIN_TARGET_BUFFER_BYTES) {
+            "targetBufferBytes must be 0 or less for Media3's limit, or at least $MIN_TARGET_BUFFER_BYTES, was $targetBufferBytes"
+        }
+    }
+
+    private companion object {
+        // Below this a clip at 24 fps or a decoder still opening reads as stalled.
+        const val MIN_STALL_TIMEOUT_MS = 1_000L
+
+        // Below this a player can't hold a second of 1080p, and Media3 stops loading altogether.
+        const val MIN_TARGET_BUFFER_BYTES = 1024 * 1024
+    }
 }
 
 /**

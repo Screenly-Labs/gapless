@@ -18,12 +18,13 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.screenly.labs.gapless.GaplessAudioInfo
+import io.screenly.labs.gapless.internal.video.PlaybackThread
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /** Plays audio tracks back to back with Media3's playlist, which trims encoder padding between them. */
 @OptIn(UnstableApi::class)
-internal class ExoAudioEngine(context: Context) : AudioEngine, Player.Listener {
+internal class ExoAudioEngine(private val context: Context) : AudioEngine, Player.Listener {
     override var listener: AudioEngine.Listener? = null
 
     /**
@@ -38,7 +39,20 @@ internal class ExoAudioEngine(context: Context) : AudioEngine, Player.Listener {
     private var retried = 0
     private var retriedId: String? = null
 
-    private val player: ExoPlayer = ExoPlayer.Builder(context)
+    // The player works on a thread of ours, as the video players do: a part of Media3 that throws
+    // past ExoPlayer, such as the RTSP client with an audio stream, would end the app on ExoPlayer's.
+    private var thread = newThread()
+
+    private var player: ExoPlayer = buildPlayer()
+
+    private fun newThread(): PlaybackThread {
+        lateinit var t: PlaybackThread
+        t = PlaybackThread("GaplessAudio") { error -> handler.post { if (thread === t) onPlaybackThreadCrash(error) } }
+        return t
+    }
+
+    private fun buildPlayer(): ExoPlayer = ExoPlayer.Builder(context)
+        .setPlaybackLooper(thread.looper)
         .setMediaSourceFactory(
             DefaultMediaSourceFactory(
                 ResolvingDataSource.Factory(DefaultDataSource.Factory(context)) { dataSpec ->
@@ -109,7 +123,33 @@ internal class ExoAudioEngine(context: Context) : AudioEngine, Player.Listener {
         handler.removeCallbacksAndMessages(null)
         player.removeListener(this)
         player.release()
+        thread.quit()
         items.clear()
+    }
+
+    /** Something threw on the player's thread past ExoPlayer: the track fails and the player is rebuilt. */
+    private fun onPlaybackThreadCrash(error: Throwable) {
+        Log.e(TAG, "Media3 threw on the audio playback thread", error)
+        val item = currentItem()
+        val volume = player.volume
+        handler.removeCallbacksAndMessages(null)
+        try {
+            player.removeListener(this)
+            player.release()
+        } catch (e: Exception) {
+            Log.w(TAG, "Releasing the broken audio player failed: $e")
+        }
+        thread.quit()
+        items.clear()
+        reportedStart = null
+        try {
+            thread = newThread()
+            player = buildPlayer().also { it.volume = volume }
+        } catch (e: Throwable) {
+            // Out of memory, most likely. The channel stays silent; its calls go to the released player.
+            Log.e(TAG, "Building a new audio player failed", e)
+        }
+        if (item != null) listener?.onError(item, "Media3 threw on the playback thread: $error")
     }
 
     private fun mediaItem(item: AudioItem) = MediaItem.Builder()
@@ -161,9 +201,17 @@ internal class ExoAudioEngine(context: Context) : AudioEngine, Player.Listener {
             retriedId = id
             retried = 0
         }
+        // A live stream that fell behind its window, after a long network gap, rejoins it at the
+        // live edge, as the video engine does; prepared where it was, it would fail the same way.
+        val behindLive = error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
         val transient = error.errorCode / 1000 == 2 || error.errorCode / 1000 == 5
-        if (transient && retried < MAX_RETRIES) {
+        if ((transient || behindLive) && retried < MAX_RETRIES) {
             retried++
+            if (behindLive) {
+                player.seekToDefaultPosition()
+                player.prepare()
+                return
+            }
             val delayMs = RETRY_DELAY_MS shl (retried - 1)
             handler.postDelayed({ if (currentItem() === item) player.prepare() }, delayMs)
             return

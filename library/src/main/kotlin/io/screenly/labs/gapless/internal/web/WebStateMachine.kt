@@ -709,7 +709,10 @@ internal class WebStateMachine(
         // Both slots share one renderer. Kill it, or the new WebViews could attach to it again, and
         // wait for it to go: views made while it is still dying join it and die with it, taking the
         // next page down. On a TCL TV that next page was reported lost every time.
-        val killed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && view.webViewRenderProcess?.terminate() == true
+        // Unless the app said not to: Android ends the app with the renderer when a WebView of its
+        // own doesn't handle losing it; see GaplessWebConfig.killHungRenderer.
+        val killed = config.killHungRenderer && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            view.webViewRenderProcess?.terminate() == true
         // Before Android 10, or with WebView running in the app's own process, it can't be killed,
         // and the new views join it: say only a restart helps.
         rendererUnkillable = !killed
@@ -763,11 +766,14 @@ internal class WebStateMachine(
 
             override fun onPageCommitVisible(view: WebView, url: String) {
                 super.onPageCommitVisible(view, url)
-                if (!url.startsWith("data:text/html")) {
+                val slot = slotOf(view)
+                if (slot < 0) return
+                val item = slotItems[slot]
+                // The library's own blank page is a data: URL on a slot with no page. A data: URL
+                // the app gave, such as HTML it generated, paints like any other page.
+                val blank = item == null || (url.startsWith("data:") && !item.url.startsWith("data:"))
+                if (!blank) {
                     logDebug("onPageCommitVisible(): ${view.slotName()} has successfully painted pixels! -> $url")
-                    val slot = slotOf(view)
-                    if (slot < 0) return
-                    val item = slotItems[slot]
                     // Without document start scripts, this is the earliest the script can run.
                     if (item != null && !documentStartScripts) {
                         if (pageRotation != 0) view.evaluateJavascript(screenRotationScript(pageRotation), null)

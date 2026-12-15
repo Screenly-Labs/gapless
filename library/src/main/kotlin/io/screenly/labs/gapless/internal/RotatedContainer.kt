@@ -31,11 +31,12 @@ internal fun RotatedContainer(
                         maxHeight = constraints.maxWidth
                     ) else constraints
                 )
-                layout(constraints.maxWidth, constraints.maxHeight) {
-                    placeable.placeRelative(
-                        (constraints.maxWidth - placeable.width) / 2,
-                        (constraints.maxHeight - placeable.height) / 2
-                    )
+                // A parent that doesn't bound the player, such as a scrolling column, gives it the
+                // size its content takes; Compose throws on an infinite one.
+                val width = if (constraints.hasBoundedWidth) constraints.maxWidth else placeable.width.coerceAtLeast(constraints.minWidth)
+                val height = if (constraints.hasBoundedHeight) constraints.maxHeight else placeable.height.coerceAtLeast(constraints.minHeight)
+                layout(width, height) {
+                    placeable.placeRelative((width - placeable.width) / 2, (height - placeable.height) / 2)
                 }
             }
     ) {

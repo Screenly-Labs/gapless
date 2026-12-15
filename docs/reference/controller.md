@@ -10,7 +10,10 @@ val controller = GaplessController(
 ```
 
 When `scope` is cancelled the controller stops the player, as `close()` does, so a player that outlives it
-doesn't go on showing the last asset with its sound.
+doesn't go on showing the last asset with its sound. Build the controller on a scope that lives as long as
+the controller is kept: one kept in a `ViewModel` but built on an activity's `lifecycleScope` closes for
+good when the activity is recreated, and every call after that does nothing. Calls made to a closed
+controller are logged once, saying what closed it, and so is a `GaplessPlayer` composed for one.
 
 Call `play` with the first asset: it is loaded and cut to as soon as it can be shown. On each `Started` event, call `prepareNext` to begin buffering the next asset and `play` when it is time to transition. The host controls all timing.
 
@@ -51,7 +54,7 @@ lifecycleScope.launch {
 | `close()` | Stop and shut the controller down for good. The player is stopped first; calls made afterwards are ignored. |
 | `events: SharedFlow<GaplessEvent>` | Stream of playback events (collect in a coroutine). |
 | `currentState: StateFlow<GaplessPlaybackState?>` | Currently-playing asset, playback ID, and start timestamp. |
-| `videoPositionMs()` | How far into the video in `currentState` playback is, in milliseconds, or null when no video plays there. Main thread. |
+| `videoPositionMs()` | How far into the video in `currentState` playback is, in milliseconds, or null when no video plays there. From another thread it waits up to a second for the main thread to read it. |
 
 A controller drives one `GaplessPlayer`, which shows one asset at a time. For several things on screen at
 once, use a controller and a player for each; see [Several players](players.md).

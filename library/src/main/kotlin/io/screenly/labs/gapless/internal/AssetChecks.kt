@@ -23,11 +23,16 @@ internal fun isVideoMimeType(mimeType: String): Boolean {
  */
 internal fun requireValidHeaders(owner: String, headers: Map<String, String>) {
     for ((name, value) in headers) {
-        require(name.isNotBlank() && name.none { it.isWhitespace() || it == ':' }) {
+        // What HTTP allows, and what OkHttp and HttpURLConnection check at the request, too late
+        // to tell the app which header was wrong.
+        require(name.isNotEmpty() && name.all { it in '!'..'~' && it != ':' }) {
             "$owner has an invalid request header name \"$name\""
         }
         require(value.none { it == '\r' || it == '\n' }) {
             "$owner request header \"$name\" has a line break in its value"
+        }
+        require(value.all { it == '\t' || it in ' '..'~' }) {
+            "$owner request header \"$name\" has a character outside printable ASCII in its value"
         }
     }
 }

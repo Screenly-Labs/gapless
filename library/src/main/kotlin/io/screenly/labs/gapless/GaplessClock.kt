@@ -8,6 +8,9 @@ package io.screenly.labs.gapless
  * Devices playing in step should all use a clock they agree on, such as one synchronized over the
  * network. The default is the device's wall clock.
  *
+ * Read on the main thread, about four times a second while a synced video plays, so it must answer
+ * at once: keep an offset from a network sync and add it here, never sync inside it.
+ *
  * Experimental, like the start times it serves: see [ExperimentalGaplessApi].
  */
 @ExperimentalGaplessApi

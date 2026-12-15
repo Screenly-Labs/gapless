@@ -56,17 +56,37 @@ internal class PlayerOrchestrator(
     private val largeGuard: LargeVideoGuard = LargeVideoGuard(LargeVideoGuard.UNLIMITED),
     /** Where the video engine reports frames and cuts, for measuring playback. */
     private val diagnostics: VideoProbe? = null,
-) {
+) : PlayerLink {
+    // What to undo if an engine fails to build; see part(). Declared before the engines.
+    private val partReleases = ArrayList<() -> Unit>()
+
     /**
      * Built up front, so its views are on screen and laid out before the first clip is prepared. An
      * engine built when its first clip came put its views on screen in the same moment the clip was
      * loaded: on a TCL TV the decoder then had no surface, and the clip played with no picture.
      */
-    val video = DualVideoStateMachine(context, videoConfig, decoderBudget, surfaceView, largeGuard, diagnostics)
-    val image = ImageStateMachine(context, scope)
-    val web = WebStateMachine(context, scope, webConfig)
-    val input = InputStateMachine(context)
-    val content = ContentStateMachine()
+    val video = part(DualVideoStateMachine::release) {
+        DualVideoStateMachine(context, videoConfig, decoderBudget, surfaceView, largeGuard, diagnostics)
+    }
+    val image = part({}) { ImageStateMachine(context, scope) }
+    val web = part(WebStateMachine::release) { WebStateMachine(context, scope, webConfig) }
+    val input = part({}) { InputStateMachine(context) }
+    val content = part({}) { ContentStateMachine() }
+
+    /**
+     * Builds one engine. If it fails, the ones built before it are released: a video engine left
+     * behind would keep its players, its threads and its listener on the shared decoders.
+     */
+    private fun <T> part(release: (T) -> Unit, build: () -> T): T {
+        val built = try {
+            build()
+        } catch (e: Throwable) {
+            partReleases.asReversed().forEach { undo -> runCatching(undo) }
+            throw e
+        }
+        partReleases += { release(built) }
+        return built
+    }
 
     /** How far the player is turned, in degrees clockwise. */
     private var rotation = 0
@@ -130,7 +150,25 @@ internal class PlayerOrchestrator(
      * matching Prepare command has been processed, so a caller polling right after sending Prepare
      * never sees the previous item's readiness. Main thread only.
      */
-    fun isReady(playbackId: UUID): Boolean =
+    /**
+     * Another player has taken over from this one. It stops taking commands and stops what it
+     * plays, so a player that stays composed (a stopped activity's, or one on a page out of view)
+     * doesn't go on playing, with sound and decoders, beside the new one. What it reports from now
+     * on is dropped: errors for clips the controller has moved on from would be counted against
+     * the asset the new player shows.
+     */
+    override fun standDown() {
+        if (stoodDown) return
+        stoodDown = true
+        commandJob.cancel()
+        dispatch(PlayerCommand.Stop)
+    }
+
+    /** Set by [standDown]; the player's reports are dropped from then on. */
+    var stoodDown = false
+        private set
+
+    override fun isReady(playbackId: UUID): Boolean =
         preparedPlaybackId == playbackId && isStagedReady(lastPreparedContent)
 
     /** Whether the engine for [kind] has its staged item ready to cut to. */
@@ -407,7 +445,7 @@ internal class PlayerOrchestrator(
     }
 
     /** The video on screen and how far into it it is, or null when no video is. */
-    fun videoPosition(): Pair<UUID, Long>? =
+    override fun videoPosition(): Pair<UUID, Long>? =
         if (activeContent == ActiveContent.VIDEO) video.position() else null
 
     fun release() {

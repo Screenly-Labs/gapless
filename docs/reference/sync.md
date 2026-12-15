@@ -31,7 +31,9 @@ timeline while it plays:
   ever slowed down; a clip that stalls while sped up goes back to normal speed for the rest of it.
 
 Images and web pages only need the cut on time. Clips played without a start time, and every
-clip on a controller without a clock, play exactly as before.
+clip on a controller without a clock, play exactly as before. A live stream (live HLS or DASH, or
+an RTSP camera) is cut at its start time but not kept on the timeline: its position is within its
+live window, not since its start, and a camera can't seek.
 
 ## Layout changes at a time
 
