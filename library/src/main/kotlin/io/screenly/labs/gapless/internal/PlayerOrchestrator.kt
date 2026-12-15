@@ -92,11 +92,13 @@ internal class PlayerOrchestrator(
         val covering = cover
         if (covering != ActiveContent.NONE) {
             cover = ActiveContent.NONE
-            if (covering != activeContent) cleanup(covering)
+            // Posted from a Handler too: releasing what the cover hid mustn't crash the app.
+            if (covering != activeContent) runCatching { cleanup(covering) }.onFailure { Log.e(TAG, "Cleanup after a cover failed", it) }
         }
         heldPrepare?.let { held ->
             heldPrepare = null
-            prepare(held)
+            // Posted from a Handler, outside the collector: dispatch keeps a failure from crashing the app.
+            dispatch(PlayerCommand.Prepare(held))
         }
     }
 
@@ -239,6 +241,9 @@ internal class PlayerOrchestrator(
         } catch (e: Exception) {
             reportFailure(command, e)
         } catch (e: OutOfMemoryError) {
+            reportFailure(command, e)
+        } catch (e: LinkageError) {
+            // A WebView whose native library can't load, as happens while its package updates.
             reportFailure(command, e)
         }
     }
@@ -433,7 +438,9 @@ internal class PlayerOrchestrator(
         const val UNCOVER_DELAY_MS = 400L
         const val UNCOVER_TIMEOUT_MS = 1_500L
         // An input that hasn't shown a picture by now is reported; its cover goes a little before.
-        const val INPUT_UNCOVER_TIMEOUT_MS = 8_000L
+        // Past the input's own 10 s wait for a picture, so the asset it replaces stays up until
+        // that error comes, rather than leaving the screen black for the last 2 s.
+        const val INPUT_UNCOVER_TIMEOUT_MS = 10_500L
         const val HOLD_AFTER_SHOWN_MS = 100L
         // Shorter than the engine keeps a retired clip's picture, so the hold never shows it stopped.
         const val HOLD_TIMEOUT_MS = 400L

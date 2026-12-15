@@ -149,7 +149,9 @@ always beneath every other view in the window.
 Android 9 or newer; older versions show its first frame. An animation always starts from its first frame when
 it comes on screen, even if its preload decoded it long before. By default it loops until the next `play()`.
 With `animationLoops` it plays that many times, stops on its last frame and emits `Completed`, as a video does
-at its end, so the host can move on right away. SVG is drawn at the size the image is shown at, so it stays
+at its end, so the host can move on right away. An image with `animationLoops` that decodes as a still, such as
+a GIF of one frame or an animated WebP before Android 9, emits `Completed` as soon as it is shown, so a host
+that waits for it isn't left waiting. SVG is drawn at the size the image is shown at, so it stays
 sharp at any size.
 
 **`requestHeaders`.** For media behind authentication, set the headers its server expects, such as

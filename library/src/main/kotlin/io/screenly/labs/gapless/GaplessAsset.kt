@@ -198,6 +198,11 @@ public sealed interface GaplessAsset {
      * whatever their [content], so a staged one is cut to by [GaplessController.play] with a new
      * composable too. Give it a new [id] to count it as new.
      *
+     * [content] runs inside the player's composition, where Compose has no way to catch an
+     * exception: one thrown while composing, laying out or drawing it, or in an effect it starts,
+     * crashes the app, and it is composed as soon as it is staged. Keep it free of anything that
+     * can throw, such as indexing into data that may be empty, and catch failures in its effects.
+     *
      * @property content What to show. It fills the asset's placement.
      */
     public data class Content(

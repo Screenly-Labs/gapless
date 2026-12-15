@@ -32,66 +32,66 @@ internal class ForwardingWebChromeClient : WebChromeClient() {
     var target: WebChromeClient = WebChromeClient()
 
     override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-        if (!target.onJsAlert(view, url, message, result)) result.confirm()
+        if (!appCall("onJsAlert", { false }) { target.onJsAlert(view, url, message, result) }) result.confirm()
         return true
     }
 
     override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-        if (!target.onJsConfirm(view, url, message, result)) result.cancel()
+        if (!appCall("onJsConfirm", { false }) { target.onJsConfirm(view, url, message, result) }) result.cancel()
         return true
     }
 
     override fun onJsPrompt(
         view: WebView, url: String?, message: String?, defaultValue: String?, result: JsPromptResult,
     ): Boolean {
-        if (!target.onJsPrompt(view, url, message, defaultValue, result)) result.cancel()
+        if (!appCall("onJsPrompt", { false }) { target.onJsPrompt(view, url, message, defaultValue, result) }) result.cancel()
         return true
     }
 
     override fun onJsBeforeUnload(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-        if (!target.onJsBeforeUnload(view, url, message, result)) result.confirm()
+        if (!appCall("onJsBeforeUnload", { false }) { target.onJsBeforeUnload(view, url, message, result) }) result.confirm()
         return true
     }
 
-    override fun onProgressChanged(view: WebView, newProgress: Int) = target.onProgressChanged(view, newProgress)
+    override fun onProgressChanged(view: WebView, newProgress: Int) = appCall("onProgressChanged", { Unit }) { target.onProgressChanged(view, newProgress) }
 
-    override fun onReceivedTitle(view: WebView, title: String?) = target.onReceivedTitle(view, title)
+    override fun onReceivedTitle(view: WebView, title: String?) = appCall("onReceivedTitle", { Unit }) { target.onReceivedTitle(view, title) }
 
-    override fun onReceivedIcon(view: WebView, icon: Bitmap?) = target.onReceivedIcon(view, icon)
+    override fun onReceivedIcon(view: WebView, icon: Bitmap?) = appCall("onReceivedIcon", { Unit }) { target.onReceivedIcon(view, icon) }
 
     override fun onReceivedTouchIconUrl(view: WebView, url: String?, precomposed: Boolean) =
-        target.onReceivedTouchIconUrl(view, url, precomposed)
+        appCall("onReceivedTouchIconUrl", { Unit }) { target.onReceivedTouchIconUrl(view, url, precomposed) }
 
     override fun onShowCustomView(view: View?, callback: CustomViewCallback?) =
-        target.onShowCustomView(view, callback)
+        appCall("onShowCustomView", { Unit }) { target.onShowCustomView(view, callback) }
 
-    override fun onHideCustomView() = target.onHideCustomView()
+    override fun onHideCustomView() = appCall("onHideCustomView", { Unit }) { target.onHideCustomView() }
 
     override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean =
-        target.onCreateWindow(view, isDialog, isUserGesture, resultMsg)
+        appCall("onCreateWindow", { false }) { target.onCreateWindow(view, isDialog, isUserGesture, resultMsg) }
 
-    override fun onRequestFocus(view: WebView) = target.onRequestFocus(view)
+    override fun onRequestFocus(view: WebView) = appCall("onRequestFocus", { Unit }) { target.onRequestFocus(view) }
 
-    override fun onCloseWindow(window: WebView) = target.onCloseWindow(window)
+    override fun onCloseWindow(window: WebView) = appCall("onCloseWindow", { Unit }) { target.onCloseWindow(window) }
 
     override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback?) =
-        target.onGeolocationPermissionsShowPrompt(origin, callback)
+        appCall("onGeolocationPermissionsShowPrompt", { callback?.invoke(origin, false, false); Unit }) { target.onGeolocationPermissionsShowPrompt(origin, callback) }
 
-    override fun onGeolocationPermissionsHidePrompt() = target.onGeolocationPermissionsHidePrompt()
+    override fun onGeolocationPermissionsHidePrompt() = appCall("onGeolocationPermissionsHidePrompt", { Unit }) { target.onGeolocationPermissionsHidePrompt() }
 
-    override fun onPermissionRequest(request: PermissionRequest) = target.onPermissionRequest(request)
+    override fun onPermissionRequest(request: PermissionRequest) = appCall("onPermissionRequest", { request.deny() }) { target.onPermissionRequest(request) }
 
-    override fun onPermissionRequestCanceled(request: PermissionRequest) = target.onPermissionRequestCanceled(request)
+    override fun onPermissionRequestCanceled(request: PermissionRequest) = appCall("onPermissionRequestCanceled", { Unit }) { target.onPermissionRequestCanceled(request) }
 
-    override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean = target.onConsoleMessage(consoleMessage)
+    override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean = appCall("onConsoleMessage", { false }) { target.onConsoleMessage(consoleMessage) }
 
-    override fun getDefaultVideoPoster(): Bitmap? = target.defaultVideoPoster
+    override fun getDefaultVideoPoster(): Bitmap? = appCall("getDefaultVideoPoster", { null }) { target.defaultVideoPoster }
 
-    override fun getVideoLoadingProgressView(): View? = target.videoLoadingProgressView
+    override fun getVideoLoadingProgressView(): View? = appCall("getVideoLoadingProgressView", { null }) { target.videoLoadingProgressView }
 
-    override fun getVisitedHistory(callback: ValueCallback<Array<String>>?) = target.getVisitedHistory(callback)
+    override fun getVisitedHistory(callback: ValueCallback<Array<String>>?) = appCall("getVisitedHistory", { Unit }) { target.getVisitedHistory(callback) }
 
     override fun onShowFileChooser(
         webView: WebView, filePathCallback: ValueCallback<Array<Uri>>?, fileChooserParams: FileChooserParams?,
-    ): Boolean = target.onShowFileChooser(webView, filePathCallback, fileChooserParams)
+    ): Boolean = appCall("onShowFileChooser", { false }) { target.onShowFileChooser(webView, filePathCallback, fileChooserParams) }
 }

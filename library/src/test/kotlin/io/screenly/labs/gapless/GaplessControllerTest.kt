@@ -730,7 +730,7 @@ class GaplessControllerTest {
         runCurrent()
 
         val timeline = (h.plays.last() as PlaybackItem.Video).timeline!!
-        assertSame(clock, timeline.clock)
+        assertEquals(42L, timeline.clock.nowMs()) // the controller's clock, behind SafeClock
         assertEquals(30L, timeline.startAtMs)
         assertEquals(42L - 30L, timeline.expectedPositionMs())
     }
@@ -943,7 +943,7 @@ class GaplessControllerTest {
 
         val item = h.plays.last() as PlaybackItem.Video
         assertEquals(49_000L, item.timeline?.startAtMs)
-        assertSame(clock, item.timeline?.clock)
+        assertEquals(50_000L, item.timeline?.clock?.nowMs()) // the controller's clock, behind SafeClock
     }
 
 
@@ -1445,9 +1445,90 @@ class GaplessControllerTest {
         assertEquals(preparesBefore + 1, h.prepares.size)
     }
 
+    // Failures the controller survives
 
+    @Test
+    fun `a clock that throws gives the wall clock, and the controller goes on working`() = runTest {
+        val h = Harness(this, clock = GaplessClock { throw IllegalStateException("not synced yet") })
+        runCurrent()
+        h.controller.play(video("a"), startAtMs = 0L)
+        settle()
+        assertEquals("a", h.current?.id)
 
+        h.controller.play(video("b"))
+        settle()
+        assertEquals("b", h.current?.id)
+    }
 
+    @Test
+    fun `a ready timeout that isn't positive is refused`() = runTest {
+        assertThrows<IllegalArgumentException> { GaplessController(backgroundScope, readyTimeoutMs = 0L) }
+        assertThrows<IllegalArgumentException> { GaplessController(backgroundScope, readyTimeoutMs = -1L) }
+    }
 
+    @Test
+    fun `a timed play still cuts when the clock is set forward while it waits`() = runTest {
+        var now = 0L
+        val h = Harness(this, clock = GaplessClock { now })
+        runCurrent()
+        // Due in about 11 days on a clock that is behind, as a box without a real-time clock boots.
+        h.controller.play(video("a"), startAtMs = 1_000_000_000L)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertNull(h.current)
 
+        now = 1_000_000_000L // NTP corrects the clock
+        advanceTimeBy(1_001)
+        runCurrent()
+        settle()
+        assertEquals("a", h.current?.id)
+    }
+
+    @Test
+    fun `close stops the player before the controller shuts down`() = runTest {
+        val h = started(video("a"))
+        h.controller.close()
+        runCurrent()
+        assertTrue(h.commands.last() is PlayerCommand.Stop)
+
+        val sent = h.commands.size
+        h.controller.play(video("b"))
+        settle()
+        assertEquals(sent, h.commands.size) // ignored once closed
+    }
+
+    @Test
+    fun `cancelling the controller's scope stops the player`() = runTest {
+        val job = kotlinx.coroutines.Job(backgroundScope.coroutineContext[kotlinx.coroutines.Job])
+        val controller = GaplessController(kotlinx.coroutines.CoroutineScope(backgroundScope.coroutineContext + job), readyTimeoutMs)
+        val commands = mutableListOf<PlayerCommand>()
+        controller.isReadyProvider = { true }
+        backgroundScope.launch { controller.commands.collect { commands += it } }
+        runCurrent()
+        controller.play(video("a"))
+        settle()
+        assertTrue(commands.any { it is PlayerCommand.Play })
+
+        job.cancel()
+        runCurrent()
+        assertTrue(commands.last() is PlayerCommand.Stop)
+    }
+
+    @Test
+    fun `an asset staged while no player is composed goes after the one resumed`() = runTest {
+        val h = started(video("a"))
+        h.controller.onPlayerDetached()
+        runCurrent()
+        h.controller.prepareNext(video("b"))
+        runCurrent()
+        val before = h.commands.size
+        h.controller.onPlayerAttached()
+        runCurrent()
+        settle()
+
+        // The new player resumes a, then stages b; b isn't lost to the resume.
+        val sent = h.commands.drop(before).filterIsInstance<PlayerCommand.Prepare>().map { it.item.assetId }
+        assertEquals(listOf("a", "b"), sent)
+        assertEquals("a", h.current?.id)
+    }
 }
