@@ -28,7 +28,7 @@ What SurfaceView costs:
 - On MediaTek TVs closing the hardware video plane can blank the screen for a moment; see [SurfaceView cuts](../surfaceview-cuts.md).
 - On a Fire TV Stick 4K it leaks video memory, 1 to 2 MB a clip, held until the device reboots ([androidx/media#3634](https://github.com/androidx/media/issues/3634)). Use TextureView there, or add `surfaceControlLayers = true`, which gives each decoder a surface of its own that it never leaves.
 
-If a device loses free memory on SurfaceView that a reboot only brings back, try `surfaceControlLayers = true` before giving up on SurfaceView. It fixes the leak on the Fire TV Stick 4K, but on some devices it causes black blinks at cuts, so it's an option per device, not a default. Watch a few cuts and run a soak with it on the device you ship.
+If a device loses free memory on SurfaceView that a reboot only brings back, try `surfaceControlLayers = true` before giving up on SurfaceView. It needs Android 10 and an unrotated player; where it can't apply, the player logs that it's unused. It fixes the leak on the Fire TV Stick 4K, but on some devices it causes black blinks at cuts, so it's an option per device, not a default. Watch a few cuts and run a soak with it on the device you ship.
 
 ## Screens in step
 
@@ -70,7 +70,7 @@ Each player of video needs two decoders for seamless cuts. A device with two har
 
 | Device | Start with |
 | --- | --- |
-| A stick or box with four or more decoders (Fire TV Stick 4K, Xiaomi TV Stick 4K) | defaults, two players of video included |
+| A stick or box with four or more decoders (Fire TV Stick 4K, Xiaomi TV Stick 4K) | defaults; two players of video included, sharing one `GaplessDecoders` if any of their clips are 4K, since the limit on 4K decoders is kept per `GaplessDecoders` |
 | A TV with two decoders | defaults for one player; `maxVideoDecoders = 2` on a shared `GaplessDecoders` with two players of video |
 | A device whose `Recovered` events show decoder faults | `maxVideoDecoders` set to the number of players of video, remembered for that device, and `reuseDecoder = true` with content encoded alike |
 | Any device, with content you encode yourself | encode it alike and add `reuseDecoder = true` |

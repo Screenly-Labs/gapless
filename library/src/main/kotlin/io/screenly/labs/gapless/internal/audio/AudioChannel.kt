@@ -55,7 +55,9 @@ internal interface AudioEngine {
 
 /** The logic of [io.screenly.labs.gapless.GaplessAudio]: which play is current, which is next, and the events. */
 internal class AudioChannel(private val engine: AudioEngine) : AudioEngine.Listener {
-    private val _events = MutableSharedFlow<GaplessAudioEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    // The latest event replays to a new collector, as the controller's do: one paused while the
+    // screen was off would otherwise miss the Started it stages the next track on, and fall silent.
+    private val _events = MutableSharedFlow<GaplessAudioEvent>(replay = 1, extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val events: SharedFlow<GaplessAudioEvent> = _events
 
     private val _current = MutableStateFlow<GaplessAudioState?>(null)

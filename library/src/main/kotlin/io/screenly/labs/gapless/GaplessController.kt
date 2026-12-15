@@ -1,10 +1,12 @@
 package io.screenly.labs.gapless
 
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
-import androidx.annotation.MainThread
 import io.screenly.labs.gapless.internal.ContentSize
 import io.screenly.labs.gapless.internal.Framing
 import io.screenly.labs.gapless.internal.PlaybackItem
+import io.screenly.labs.gapless.internal.PlayerLink
 import io.screenly.labs.gapless.internal.SafeClock
 import io.screenly.labs.gapless.internal.isVideoMimeType
 import io.screenly.labs.gapless.internal.requireValidHeaders
@@ -14,6 +16,7 @@ import io.screenly.labs.gapless.internal.VideoTimeline
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -30,6 +33,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Drives one [GaplessPlayer]: the host prepares the next asset, then asks to play it on its own
@@ -93,6 +98,9 @@ public class GaplessController(
     /** The video on screen and its position, from the player; main thread only. */
     @Volatile internal var positionProvider: (() -> Pair<UUID, Long>?)? = null
 
+    /** The player showing this controller, the last one attached; main thread only. */
+    @Volatile private var attachedPlayer: PlayerLink? = null
+
     /**
      * Sends [command] to the player. While no [GaplessPlayer] is composed nothing reads the
      * channel, and a host that keeps to its schedule would fill it without end, for the next
@@ -137,7 +145,8 @@ public class GaplessController(
          */
         data class Detached(val videoAt: Pair<UUID, Long>?) : Intent
         /** A player for this controller was created. */
-        data object Attached : Intent
+        /** With [takeOver], it replaced a player still composed, whose video was at [videoAt]. */
+        data class Attached(val takeOver: Boolean = false, val videoAt: Pair<UUID, Long>? = null) : Intent
     }
 
     private val intents = Channel<Intent>(Channel.UNLIMITED)
@@ -180,6 +189,13 @@ public class GaplessController(
     // Set by close(): calls made after it are ignored, though intents sent before it still run.
     @Volatile private var closed = false
 
+    // Why the controller closed, for the warning a call made afterwards logs once.
+    @Volatile private var closedBy = "close()"
+    @Volatile private var warnedClosed = false
+
+    // Dropped by close(), so a controller made and closed on a long-lived scope isn't kept by it.
+    private var scopeHandle: DisposableHandle? = null
+
     init {
         require(readyTimeoutMs > 0) { "readyTimeoutMs must be positive, was $readyTimeoutMs" }
         scope.launch {
@@ -197,7 +213,8 @@ public class GaplessController(
         }
         // A cancelled scope ends the loop above with nothing to stop the player, which would go on
         // showing the last asset, sound included.
-        scope.coroutineContext[Job]?.invokeOnCompletion {
+        scopeHandle = scope.coroutineContext[Job]?.invokeOnCompletion {
+            if (!closed) closedBy = "its coroutine scope ending"
             closed = true
             intents.close()
             commandChannel.trySend(PlayerCommand.Stop)
@@ -217,7 +234,7 @@ public class GaplessController(
      */
     public fun prepareNext(asset: GaplessAsset) {
         validateAsset(asset)
-        if (closed) return
+        if (ignoredAfterClose("prepareNext")) return
         intents.trySend(Intent.PrepareNext(asset))
     }
 
@@ -237,7 +254,7 @@ public class GaplessController(
     public fun play(asset: GaplessAsset): UUID {
         validateAsset(asset)
         val cutId = UUID.randomUUID()
-        if (!closed) intents.trySend(Intent.Play(asset, null, cutId))
+        if (!ignoredAfterClose("play")) intents.trySend(Intent.Play(asset, null, cutId))
         return cutId
     }
 
@@ -269,7 +286,7 @@ public class GaplessController(
     public fun play(asset: GaplessAsset, startAtMs: Long): UUID {
         validateAsset(asset)
         val cutId = UUID.randomUUID()
-        if (!closed) intents.trySend(Intent.Play(asset, startAtMs, cutId))
+        if (!ignoredAfterClose("play")) intents.trySend(Intent.Play(asset, startAtMs, cutId))
         return cutId
     }
 
@@ -278,7 +295,21 @@ public class GaplessController(
      * forgotten. No event is emitted for the assets taken off the screen. [play] resumes.
      */
     public fun stop() {
-        if (!closed) intents.trySend(Intent.Stop)
+        if (!ignoredAfterClose("stop")) intents.trySend(Intent.Stop)
+    }
+
+    /**
+     * Whether the controller is closed, logging the first call made to it since. A controller kept
+     * in a ViewModel but built on an activity's scope closes when the activity is recreated, and
+     * every call after that does nothing: without the log the screen just stays blank.
+     */
+    private fun ignoredAfterClose(call: String): Boolean {
+        if (!closed) return false
+        if (!warnedClosed) {
+            warnedClosed = true
+            Log.w(TAG, "$call() ignored: the controller was closed by $closedBy. Build the controller on a scope that lives as long as it does.")
+        }
+        return true
     }
 
     /**
@@ -288,10 +319,11 @@ public class GaplessController(
      * it with the asset to resume a long clip where it was after a restart, with
      * [GaplessAsset.Video.startPositionMs].
      *
-     * Call it on the main thread, where the players live.
+     * The players live on the main thread. Called from another thread, it waits up to a second for
+     * the main thread to read it, and returns null if the main thread is busy for longer.
      */
-    @MainThread
     public fun videoPositionMs(): Long? {
+        if (Looper.myLooper() != Looper.getMainLooper()) return onMainThread { videoPositionMs() }
         val (playbackId, positionMs) = positionProvider?.invoke() ?: return null
         val state = currentState.value?.takeIf { it.playbackId == playbackId } ?: return null
         return positionMs.takeIf { state.asset is GaplessAsset.Video }
@@ -305,6 +337,8 @@ public class GaplessController(
     public fun close() {
         if (closed) return
         closed = true
+        scopeHandle?.dispose()
+        scopeHandle = null
         // The channels close once Close is handled, after the Stop it sends has reached the player.
         intents.trySend(Intent.Close)
     }
@@ -321,13 +355,51 @@ public class GaplessController(
      * The player was released. What it played resumes in the next one, a video at [videoAt]'s
      * position when it is the one on screen.
      */
-    internal fun onPlayerDetached(videoAt: Pair<UUID, Long>? = null) {
+    internal fun onPlayerDetached(videoAt: Pair<UUID, Long>? = null, player: PlayerLink? = null) {
+        if (player != null) {
+            // A player another took over from leaves with nothing to hand on: the new one plays.
+            if (attachedPlayer !== player) return
+            attachedPlayer = null
+            isReadyProvider = null
+            positionProvider = null
+        }
         intents.trySend(Intent.Detached(videoAt))
     }
 
-    /** A player for this controller was created. */
-    internal fun onPlayerAttached() {
-        intents.trySend(Intent.Attached)
+    /**
+     * A player for this controller was created; main thread. A second player composed while the
+     * first still is, as in a crossfade or an animated navigation between two screens that both
+     * show the controller, takes over: the first stops taking commands, and what it showed is cut
+     * to again on the new one, where its video was.
+     */
+    internal fun onPlayerAttached(player: PlayerLink? = null) {
+        if (closed) {
+            Log.e(TAG, "A GaplessPlayer was composed for a controller closed by $closedBy; it will show nothing. Build the controller on a scope that lives as long as it does.")
+        }
+        val previous = attachedPlayer
+        val takeOver = player != null && previous != null && previous !== player
+        val videoAt = if (takeOver) previous?.videoPosition() else null
+        if (takeOver) previous?.standDown()
+        if (player != null) {
+            attachedPlayer = player
+            isReadyProvider = player::isReady
+            positionProvider = player::videoPosition
+        }
+        intents.trySend(Intent.Attached(takeOver, videoAt))
+    }
+
+    /** Runs [read] on the main thread and waits up to a second for it; null if it doesn't finish. */
+    private fun <T> onMainThread(read: () -> T?): T? {
+        var result: T? = null
+        val done = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post {
+            try {
+                result = read()
+            } finally {
+                done.countDown()
+            }
+        }
+        return if (done.await(1, TimeUnit.SECONDS)) result else null
     }
 
     internal fun onPlaybackError(message: String) {
@@ -409,7 +481,10 @@ public class GaplessController(
                 commandChannel.close()
             }
             is Intent.Detached -> handleDetached(intent.videoAt)
-            is Intent.Attached -> handleAttached()
+            is Intent.Attached -> {
+                if (intent.takeOver) handleDetached(intent.videoAt)
+                handleAttached()
+            }
             is Intent.StagedReady -> if (staged?.item === intent.item) {
                 _events.tryEmit(GaplessEvent.Ready(intent.asset, System.currentTimeMillis() - intent.item.preparedAt))
             }
@@ -727,7 +802,12 @@ public class GaplessController(
                     }
                 }
                 require(asset.volume in 0f..1f) { "Video \"$id\" volume ${asset.volume} is outside 0.0..1.0" }
-                asset.durationMs?.let { require(it > 0) { "Video \"$id\" durationMs must be positive" } }
+                asset.durationMs?.let {
+                    require(it in 1..MAX_TIME_MS) { "Video \"$id\" durationMs must be between 1 and $MAX_TIME_MS, was $it" }
+                }
+                asset.startPositionMs?.let {
+                    require(it <= MAX_TIME_MS) { "Video \"$id\" startPositionMs must be at most $MAX_TIME_MS, was $it" }
+                }
             }
             is GaplessAsset.Image -> {
                 requireAddress(asset.uri, asset.requestHeaders)
@@ -740,10 +820,26 @@ public class GaplessController(
             }
             is GaplessAsset.Web -> {
                 requireAddress(asset.uri, asset.requestHeaders)
-                asset.refreshIntervalMs?.let { require(it > 0) { "Web page \"$id\" refreshIntervalMs must be positive" } }
+                asset.refreshIntervalMs?.let {
+                    require(it >= MIN_REFRESH_INTERVAL_MS) {
+                        "Web page \"$id\" refreshIntervalMs must be at least $MIN_REFRESH_INTERVAL_MS, was $it"
+                    }
+                }
                 asset.javaScriptOrigins?.let { origins ->
                     require(origins.isNotEmpty() && origins.none { it.isBlank() }) {
                         "Web page \"$id\" javaScriptOrigins must name at least one origin, or be null"
+                    }
+                    origins.firstOrNull { !isScriptOrigin(it) }?.let {
+                        throw IllegalArgumentException(
+                            "Web page \"$id\" javaScriptOrigins has \"$it\", which isn't an origin such as " +
+                                "https://example.com or https://*.example.com (scheme and host, no path), or *"
+                        )
+                    }
+                }
+                if (asset.javaScript != null && asset.javaScriptOrigins == null) {
+                    require(defaultScriptOrigins(asset.uri) != null) {
+                        "Web page \"$id\" has a script, but its own origin can't be read from \"${asset.uri}\"; " +
+                            "give javaScriptOrigins"
                     }
                 }
             }
@@ -783,7 +879,7 @@ public class GaplessController(
                 url = asset.uri,
                 refreshIntervalMs = asset.refreshIntervalMs ?: 0L,
                 javaScript = asset.javaScript?.takeIf { it.isNotBlank() },
-                javaScriptOrigins = asset.javaScriptOrigins ?: defaultScriptOrigins(asset.uri),
+                javaScriptOrigins = asset.javaScriptOrigins ?: defaultScriptOrigins(asset.uri) ?: emptySet(),
                 waitForReady = asset.waitForPageReady,
                 muted = asset.muted,
                 viewport = ContentSize.of(asset.viewportWidth, asset.viewportHeight),
@@ -801,16 +897,37 @@ public class GaplessController(
         return item
     }
 
-    /** The page's own origin for http and https pages; every origin for anything else. */
-    private fun defaultScriptOrigins(uri: String): Set<String> {
-        val parsed = runCatching { java.net.URI(uri) }.getOrNull()
-        val scheme = parsed?.scheme?.lowercase()
-        if (parsed?.host == null || (scheme != "http" && scheme != "https")) return setOf("*")
-        val port = if (parsed.port == -1) "" else ":${parsed.port}"
-        return setOf("$scheme://${parsed.host.lowercase()}$port")
+    /**
+     * The page's own origin for http and https pages, every origin for anything else, and null for
+     * an http or https address whose host can't be read: never wider than the page's own.
+     */
+    private fun defaultScriptOrigins(uri: String): Set<String>? {
+        val scheme = uri.substringBefore(':', "").lowercase()
+        if (scheme != "http" && scheme != "https") return setOf("*")
+        // Read by hand: java.net.URI gives up on a space, braces or an underscore in the host.
+        val authority = HTTP_AUTHORITY.find(uri.trim())?.groupValues?.get(1) ?: return null
+        val hostPort = authority.substringAfterLast('@')
+        val host = if (hostPort.startsWith("[")) hostPort.substringBefore(']') + "]" else hostPort.substringBefore(':')
+        if (host.isEmpty() || host == "[]") return null
+        val port = hostPort.removePrefix(host).removePrefix(":").takeIf { it.isNotEmpty() }
+        if (port != null && port.any { !it.isDigit() }) return null
+        val defaultPort = if (scheme == "http") "80" else "443"
+        return setOf("$scheme://${host.lowercase()}" + if (port == null || port == defaultPort) "" else ":$port")
     }
 
     private companion object {
+        /** About 31 years: above it Media3's conversion to microseconds overflows. */
+        const val MAX_TIME_MS = 1_000_000_000_000L
+
+        /** A refresh needs time to load and paint before the next one replaces it. */
+        const val MIN_REFRESH_INTERVAL_MS = 1_000L
+
+        val HTTP_AUTHORITY = Regex("^[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*)")
+        val SCRIPT_ORIGIN = Regex("^[A-Za-z][A-Za-z0-9+.-]*://(\\*\\.)?[^/?#:*\\s]+(:[0-9]{1,5})?$")
+
+        /** An origin rule WebView accepts: `*`, or a scheme and host with no path. */
+        fun isScriptOrigin(origin: String): Boolean = origin == "*" || SCRIPT_ORIGIN.matches(origin)
+
         /**
          * A video joining its timeline late is prepared where the timeline will be this long from
          * now, about what preparing and cutting to it takes; the timeline closes what's left.

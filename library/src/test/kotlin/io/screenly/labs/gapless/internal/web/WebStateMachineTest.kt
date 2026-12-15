@@ -109,6 +109,26 @@ class WebStateMachineTest {
     }
 
     @Test
+    fun `an app's own data URL page counts as painted, the library's blank page doesn't`() {
+        val item = page("data:text/html,<h1>Closed</h1>")
+        machine.prepare(item)
+        val view = machine.renderState.webViewB!!
+
+        painted(view, item.url)
+        assertTrue(machine.pageCommitted)
+    }
+
+    @Test
+    fun `the library's blank page painting on a page's slot doesn't count as the page`() {
+        val item = page("https://example.com/plain")
+        machine.prepare(item)
+        val view = machine.renderState.webViewB!!
+
+        painted(view, "data:text/html;charset=utf-8;base64,PGh0bWw+")
+        assertFalse(machine.pageCommitted)
+    }
+
+    @Test
     fun `a page that doesn't wait is ready when it paints`() {
         val item = page("https://example.com/plain")
         machine.prepare(item)

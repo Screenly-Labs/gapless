@@ -273,7 +273,10 @@ class Analysis(private val scenario: Scenario, private val run: ScenarioRunner.R
     val cuts: List<Cut> = playsByPlayer.flatMap { (player, plays) ->
         plays.zipWithNext { prev, next ->
             val nextStart = startOf(next.assetId)
-            val prevStart = startOf(prev.assetId)
+            // A rebuild resumes the clip on screen with a new start: the cut leaves the latest one.
+            val prevStart = nextStart?.let { n ->
+                starts.lastOrNull { it.asset.id == prev.assetId && it.timestamp <= n.timestamp }
+            } ?: startOf(prev.assetId)
             val engineCut = nextStart?.let { s -> recorder.cuts.firstOrNull { it.playbackId == s.playbackId } }
             val kind = engineCut?.kind?.name ?: Media.sampleOf(next.assetId).kind.name
             val newFrames = nextStart?.let { shownByClip[it.playbackId] }.orEmpty()

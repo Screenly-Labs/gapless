@@ -62,7 +62,10 @@ GaplessAsset.Web(
 At document start the page's elements don't exist yet, so act on them through CSS, a
 `MutationObserver`, or an event such as `load`. The script runs only in the page's own origin
 (scheme, host and port), so a redirect to a sign-in page elsewhere doesn't get it; set
-`javaScriptOrigins` to allow others, or `setOf("*")` for all. Pages that aren't http or https
+`javaScriptOrigins` to allow others, or `setOf("*")` for all. An origin is a scheme and host with an
+optional port and no path, such as `https://example.com` or `https://*.example.com`; anything else is
+refused when the asset is played. A page with a script whose own origin can't be read from its address is
+refused too, rather than given every origin: give it `javaScriptOrigins`. Pages that aren't http or https
 allow every origin by default. On WebView versions before 87, which can't run scripts that early,
 the script runs once the page first paints instead.
 

@@ -93,9 +93,24 @@ internal fun fittedSize(width: Int, height: Int, aspectRatio: Float, cover: Bool
  */
 internal fun contentBox(width: Int, height: Int, size: ContentSize?, fit: GaplessFit): Pair<Int, Int>? = when {
     size == null || fit == GaplessFit.Stretch -> null
-    fit == GaplessFit.Original -> size.width.roundToInt() to size.height.roundToInt()
+    fit == GaplessFit.Original -> withinLayoutLimit(size.width, size.height)
     else -> fittedSize(width, height, size.aspectRatio, cover = fit == GaplessFit.Cover)
+        .let { (w, h) -> withinLayoutLimit(w.toFloat(), h.toFloat()) }
 }
+
+/**
+ * Compose can't lay anything out larger than about 8000 by 8000 pixels, and throws in measure past
+ * it. Content an extreme size or aspect ratio would take beyond that, such as a 1920 x 1 page
+ * covering a screen, is scaled down to the limit, keeping its shape; it spills over the player all
+ * the same.
+ */
+internal fun withinLayoutLimit(width: Float, height: Float): Pair<Int, Int> {
+    val scale = minOf(1f, MAX_LAYOUT_SIDE / width, MAX_LAYOUT_SIDE / height)
+    return (width * scale).roundToInt().coerceIn(1, MAX_LAYOUT_SIDE) to (height * scale).roundToInt().coerceIn(1, MAX_LAYOUT_SIDE)
+}
+
+/** Two sides this size or smaller always fit in Compose's Constraints. */
+internal const val MAX_LAYOUT_SIDE = 8191
 
 /**
  * Lays content of [size] out in the available space as [contentBox] says, centred. Covered content

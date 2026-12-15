@@ -28,10 +28,12 @@ music.close()
   header, AAC in MP4). `play` cuts to a track at once and forgets the staged one. Staging again replaces
   the staged track.
 - `events` reports `Started`, `Completed`, `Ended` and `Error` for each track, each with its `playbackId`.
+  The latest one is replayed to a new collector, so an app that collects with `repeatOnLifecycle` and
+  stages the next track on `Started` doesn't lose the music when the screen was off as a track started.
   A network error or an audio output that goes away for a moment, as when HDMI renegotiates, is retried
   where the track was, up to three times with a growing delay, before it counts as failed. A track that
   fails is reported, and the staged track, if any, plays instead; with none, the channel falls silent until
-  the next `play`.
+  the next `play`. A live stream that falls behind its window rejoins at the live edge.
 - `current` is the track playing with what its file says about itself: title, artist, album and cover art
   from its tags, and its length. With `positionMs`, that is enough for a now-playing card, for example a
   `GaplessAsset.Content` in a player of its own. A file without tags gives nulls.
@@ -42,5 +44,6 @@ music.close()
 - It plays whatever Media3 plays as audio: MP3, AAC, FLAC, Opus, WAV and audio streams over HLS. A video
   file plays its sound only; no video decoder is opened. A live stream has no length.
 - It lives as long as the app keeps it, independent of any `GaplessPlayer`. Create it on the main thread
-  with an application context, and close it when done. To keep music playing across an activity being
+  with an application context, and close it when done. Its other calls work from any thread, a timer's
+  included; off the main thread they run there a moment later. To keep music playing across an activity being
   recreated, hold it somewhere that outlives the activity, such as a `ViewModel`.

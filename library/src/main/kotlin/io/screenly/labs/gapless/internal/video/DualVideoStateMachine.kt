@@ -187,6 +187,16 @@ internal class DualVideoStateMachine(
 
     private val surfaces: VideoSurfaces =
         when {
+            // Said once per player built: an app that set it for a device whose SurfaceView loses
+            // memory at every move would otherwise go on losing it, unaware.
+            config.surfaceControlLayers && !surfaceView -> {
+                Log.w(VIDEO_TAG, "surfaceControlLayers is set but unused: it applies only with surfaceView, on a player that isn't rotated")
+                TextureSurfaces(context)
+            }
+            config.surfaceControlLayers && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> {
+                Log.w(VIDEO_TAG, "surfaceControlLayers is set but needs Android 10; this player shares one SurfaceView between its decoders")
+                SharedSurface(context, slots, handler)
+            }
             surfaceView && config.surfaceControlLayers && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
                 SurfaceControlLayers(context)
             surfaceView -> SharedSurface(context, slots, handler)
@@ -226,12 +236,41 @@ internal class DualVideoStateMachine(
     // Each player works on a thread of ours, where an exception that escapes Media3 is caught.
     private val playbackThreads = Array(2) { slot -> newPlaybackThread(slot) }
 
-    private fun newPlaybackThread(slot: Int) =
-        PlaybackThread("GaplessPlayback-$slot") { error ->
-            if (state[slot].crashPending.compareAndSet(false, true)) handler.post { onPlaybackThreadCrash(slot, error) }
+    private fun newPlaybackThread(slot: Int): PlaybackThread {
+        lateinit var thread: PlaybackThread
+        thread = PlaybackThread("GaplessPlayback-$slot") { error ->
+            handler.post {
+                // From a thread already replaced, as a message still due on it when it was told to
+                // quit: the slot's new player is fine.
+                if (playbackThreads[slot] !== thread) {
+                    Log.w(VIDEO_TAG, "Slot $slot: a replaced playback thread threw: $error")
+                } else if (state[slot].crashPending.compareAndSet(false, true)) {
+                    onPlaybackThreadCrash(slot, error)
+                }
+            }
         }
+        return thread
+    }
 
-    private val players = arrayOf(buildPlayer(0), buildPlayer(1))
+    /**
+     * Slots whose player is released with no new one, because building it failed (out of memory
+     * or threads, most likely). The next clip loaded there tries again.
+     */
+    private val playerDead = BooleanArray(2)
+
+    /** What each slot's player's listeners reach the engine through; see [buildPlayer]. */
+    private val links = arrayOfNulls<EngineLink>(2)
+
+    // Both or neither: a second player that fails to build (out of memory or threads) would leave
+    // the first one, and both started threads, running with nothing to release them.
+    private val players = try {
+        arrayOf(buildPlayer(0), buildPlayer(1))
+    } catch (e: Throwable) {
+        links.forEach { it?.engine = null }
+        runCatching { surfaces.release() }
+        playbackThreads.forEach { it.quit() }
+        throw e
+    }
 
     private val onLargeTaken: () -> Unit = { holdBackLarge() }
 
@@ -425,6 +464,11 @@ internal class DualVideoStateMachine(
      * With [probe] it is only opened, with its tracks off, so its formats can be read.
      */
     private fun load(slot: Int, item: PlaybackItem.Video, probe: Boolean = false) {
+        if (playerDead[slot] && !rebuildDeadPlayer(slot)) {
+            resetSlot(slot, item)
+            fail(slot, "No player could be built for this clip")
+            return
+        }
         resetSlot(slot, item)
         layOut(slot, item)
         setMedia(slot, item)
@@ -667,6 +711,20 @@ internal class DualVideoStateMachine(
         surfaces.settle(target)
         syncViews()
         releaseSlot(old)
+        if (players[target].playbackState == Player.STATE_ENDED) endedBeforeItsCut(target, item)
+    }
+
+    /**
+     * A staged clip whose player reached its end while it waited, as one started at or past its
+     * end does (a saved position in a file since replaced by a shorter one, or a screen joining a
+     * timeline that ended). The end was ignored then, as a staged clip's is, and no frame is coming
+     * to report its start: both are reported now, so the host isn't left waiting on it.
+     */
+    private fun endedBeforeItsCut(slot: Int, item: PlaybackItem.Video) {
+        starts.forget(slot)
+        onStartedCallback?.invoke(item.playbackId, System.currentTimeMillis())
+        val generation = state[slot].generation
+        handler.post { if (!released && state[slot].generation == generation) onPlaybackEnded(slot) }
     }
 
     /**
@@ -679,6 +737,7 @@ internal class DualVideoStateMachine(
         val timeline = item.timeline ?: return false
         if (state[slot].deferred) return false
         val p = players[slot]
+        if (!p.followsTimeline()) return false
         val duration = p.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: item.durationMs ?: C.TIME_UNSET
         val expected = timeline.expectedPositionAt(timeline.clock.nowMs() + PLACE_AHEAD_MS, duration.coerceAtLeast(0L))
         if (expected < 0) return false
@@ -830,8 +889,11 @@ internal class DualVideoStateMachine(
                 if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) return
                 val openedAt = state[slot].decoderOpenedAt
                 val now = SystemClock.elapsedRealtime()
-                if (openedAt == 0L && onScreen && config.stallTimeoutMs > 0 && now - askedAt >= config.stallTimeoutMs) {
-                    onStall(slot, "No video decoder opened in ${config.stallTimeoutMs / 1000}s")
+                // Kept on when stall checks are off: nothing else ends this wait, and a codec that
+                // hangs while opening would freeze the frame before it for good.
+                val openTimeoutMs = config.stallTimeoutMs.takeIf { it > 0 } ?: NEVER_OPENED_MS
+                if (openedAt == 0L && onScreen && now - askedAt >= openTimeoutMs) {
+                    onStall(slot, "No video decoder opened in ${openTimeoutMs / 1000}s")
                     return
                 }
                 val waited = if (openedAt == 0L) 0L else now - openedAt
@@ -1100,9 +1162,13 @@ internal class DualVideoStateMachine(
         handler.removeCallbacksAndMessages(null)
         largeSlots.removeListener(onLargeTaken)
         clear()
-        players.forEach {
-            it.clearVideoSurface()
-            it.release()
+        players.forEachIndexed { slot, p ->
+            p.clearVideoSurface()
+            val started = SystemClock.elapsedRealtime()
+            p.release()
+            // A player that hung keeps its listeners for good, so they mustn't reach this engine.
+            // One that released normally still reports its decoder closing, a moment from now.
+            if (SystemClock.elapsedRealtime() - started >= HUNG_RELEASE_MS) links[slot]?.engine = null
         }
         surfaces.release()
         playbackThreads.forEach { it.quit() }
@@ -1378,14 +1444,42 @@ internal class DualVideoStateMachine(
         // release(), and with no retries left that fails the slot: its decoder lease is given back
         // and the slot cleared. The slot still needs a new player, but starting the clip on it
         // would run a decoder nothing counts.
+        val releaseStarted = SystemClock.elapsedRealtime()
         old.release()
-        val p = replacePlayer(slot, newThread = true)
+        // A release that took the whole of Media3's timeout left a codec that never answered,
+        // still connected to the slot's surface.
+        if (SystemClock.elapsedRealtime() - releaseStarted >= HUNG_RELEASE_MS) onPlayerHung(slot)
+        val p = try {
+            replacePlayer(slot, newThread = true)
+        } catch (e: Throwable) {
+            // Run from a Handler: out of memory or threads here would end the app.
+            playerDead[slot] = true
+            Log.e(VIDEO_TAG, "Slot $slot: building a new player failed", e)
+            fail(slot, "The player couldn't be rebuilt: $e")
+            return
+        }
         if (state[slot].generation != generation || state[slot].item?.playbackId != item.playbackId) return
         p.volume = volume
         p.setAudioEnabled(item.volume > 0f && !state[slot].audioDropped)
         p.setMedia(item, position)
         p.playWhenReady = playWhenReady
         p.prepare()
+    }
+
+    /**
+     * [slot]'s player didn't answer its release: its codec, the decoder memory it holds and its
+     * thread stay taken until the process ends. The slot gets a new surface, the old player's
+     * listeners are cut from the engine, and the app hears of it, since on a device with two
+     * decoders two of these leave no video at all, and only restarting the app frees them.
+     */
+    private fun onPlayerHung(slot: Int) {
+        surfaces.onPlayerHung(slot)
+        links[slot]?.engine = null
+        val abandoned = abandonedCodecs.incrementAndGet()
+        val message = "A video codec hung and was abandoned; $abandoned since the app started. " +
+            "Each one keeps a hardware decoder until the app restarts."
+        Log.e(VIDEO_TAG, "Slot $slot: $message")
+        recovered(slot, GaplessEvent.Recovered.Cause.Error, otherDecoderOpen(slot), message)
     }
 
     /** Gives up on [slot]'s item and reports it. A failed current clip stays frozen on screen. */
@@ -1437,6 +1531,7 @@ internal class DualVideoStateMachine(
         } catch (e: Throwable) {
             // Out of memory, most likely, which is often what crashed the thread. The clip fails
             // all the same, and the next one loaded here builds the player again.
+            playerDead[slot] = true
             Log.e(VIDEO_TAG, "Slot $slot: building a new player failed", e)
         }
         fail(slot, message)
@@ -1507,20 +1602,36 @@ internal class DualVideoStateMachine(
         }
         return buildPlayer(slot).also {
             players[slot] = it
+            playerDead[slot] = false
             surfaces.onPlayerBuilt(slot, it)
         }
     }
 
-    private fun buildPlayer(slot: Int): ExoPlayer =
-        createExoPlayer(context, config, { state[slot].requestHeaders }, playbackThreads[slot].looper)
+    /** Whether a slot whose player couldn't be built has one now. */
+    private fun rebuildDeadPlayer(slot: Int): Boolean = try {
+        replacePlayer(slot, newThread = true)
+        true
+    } catch (e: Throwable) {
+        Log.e(VIDEO_TAG, "Slot $slot: building a new player failed again", e)
+        false
+    }
+
+    private fun buildPlayer(slot: Int): ExoPlayer {
+        // The listeners reach the engine through a link, cut when the player hangs: Media3 keeps
+        // them on a playback thread that will never end, and through the engine they would keep
+        // the activity, its views and the other player alive with it.
+        val link = EngineLink(this)
+        links[slot] = link
+        return createExoPlayer(context, config, { link.engine?.state?.get(slot)?.requestHeaders.orEmpty() }, playbackThreads[slot].looper)
             .apply {
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 repeatMode = Player.REPEAT_MODE_OFF
                 // Runs on the playback thread for every frame.
                 setVideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, _, _ ->
-                    state[slot].lastFrameAt.set(SystemClock.elapsedRealtime())
-                    diagnostics?.frameReleased(state[slot].item?.playbackId, presentationTimeUs, releaseTimeNs)
-                    if (!surfaces.takeStill(slot)) starts.onFrame(slot)
+                    val e = link.engine ?: return@setVideoFrameMetadataListener
+                    e.state[slot].lastFrameAt.set(SystemClock.elapsedRealtime())
+                    e.diagnostics?.frameReleased(e.state[slot].item?.playbackId, presentationTimeUs, releaseTimeNs)
+                    if (!e.surfaces.takeStill(slot)) e.starts.onFrame(slot)
                 }
                 // When decoders come and go, for the first-frame check and a shared surface. A
                 // report from a player that has since been replaced says nothing about the slot.
@@ -1531,42 +1642,67 @@ internal class DualVideoStateMachine(
                         initializedTimestampMs: Long,
                         initializationDurationMs: Long,
                     ) {
+                        val e = link.engine ?: return
                         // Reported for a replaced player too: its decoder is as real as any.
-                        diagnostics?.decoder(decoderName, opened = true, initializationDurationMs)
-                        if (players[slot] !== this@apply) return
-                        state[slot].decoderOpenedAt = SystemClock.elapsedRealtime()
-                        surfaces.onDecoderInitialized(slot, decoderName)
+                        e.diagnostics?.decoder(decoderName, opened = true, initializationDurationMs)
+                        if (e.players[slot] !== this@apply) return
+                        e.state[slot].decoderOpenedAt = SystemClock.elapsedRealtime()
+                        e.surfaces.onDecoderInitialized(slot, decoderName)
                     }
 
                     override fun onVideoDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
+                        val e = link.engine ?: return
                         // A player replaced after an error releases its decoder after the new one
                         // took the slot; that release still has to be reported.
-                        diagnostics?.decoder(decoderName, opened = false, 0L)
-                        if (players[slot] !== this@apply) return
-                        state[slot].decoderOpenedAt = 0L
-                        surfaces.onDecoderReleased(slot)
+                        e.diagnostics?.decoder(decoderName, opened = false, 0L)
+                        if (e.players[slot] !== this@apply) return
+                        e.state[slot].decoderOpenedAt = 0L
+                        e.surfaces.onDecoderReleased(slot)
                     }
                 })
                 addListener(object : Player.Listener {
-                    override fun onRenderedFirstFrame() = onFirstFrame(slot)
-                    override fun onPlaybackStateChanged(playbackState: Int) =
-                        onPlaybackStateChanged(slot, playbackState)
-                    override fun onIsPlayingChanged(isPlaying: Boolean) = onIsPlayingChanged(slot, isPlaying)
+                    override fun onRenderedFirstFrame() {
+                        link.engine?.onFirstFrame(slot)
+                    }
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        link.engine?.onPlaybackStateChanged(slot, playbackState)
+                    }
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        link.engine?.onIsPlayingChanged(slot, isPlaying)
+                    }
                     // TextureView stretches frames to its bounds, so the slot has to carry the real ratio.
                     override fun onVideoSizeChanged(videoSize: VideoSize) {
-                        if (isFrozen(slot)) return
-                        videoSize.displaySize()?.let { setSize(slot, it) }
+                        val e = link.engine ?: return
+                        if (e.isFrozen(slot)) return
+                        videoSize.displaySize()?.let { e.setSize(slot, it) }
                     }
-                    override fun onTracksChanged(tracks: Tracks) = onTracksChanged(slot, tracks)
-                    override fun onPlayerError(error: PlaybackException) = onPlayerError(slot, error)
+                    override fun onTracksChanged(tracks: Tracks) {
+                        link.engine?.onTracksChanged(slot, tracks)
+                    }
+                    override fun onPlayerError(error: PlaybackException) {
+                        link.engine?.onPlayerError(slot, error)
+                    }
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                        if (players[slot] === this@apply) onMediaItemTransition(slot, mediaItem, reason)
+                        val e = link.engine ?: return
+                        if (e.players[slot] === this@apply) e.onMediaItemTransition(slot, mediaItem, reason)
                     }
-
                 })
             }
+    }
+
+    /** See [buildPlayer]. Not an inner class, so a hung player's listeners hold only this. */
+    private class EngineLink(@Volatile var engine: DualVideoStateMachine?)
 
     private companion object {
+        /** Media3's release timeout is 500 ms; a release this long ran into it. */
+        const val HUNG_RELEASE_MS = 450L
+
+        /** Codecs abandoned to a hang in this process; they're freed only when it ends. */
+        val abandonedCodecs = java.util.concurrent.atomic.AtomicInteger()
+
+        /** How long a clip on screen waits for its decoder to open when stall checks are off. */
+        const val NEVER_OPENED_MS = 20_000L
+
         /** Frames a TextureView shows after a hard cut before the clip's start is reported. */
         const val FRAMES_BEFORE_START_REPORT = 3
 

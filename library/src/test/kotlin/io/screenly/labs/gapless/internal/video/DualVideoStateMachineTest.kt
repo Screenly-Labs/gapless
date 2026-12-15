@@ -340,6 +340,42 @@ class DualVideoStateMachineTest {
         assertEquals(listOf("b"), preloadErrors)
     }
 
+    @Test
+    fun `a clip on screen whose decoder never opens is restarted even with the stall check off`() {
+        start(GaplessVideoConfig(stallTimeoutMs = 0))
+        val recoveries = recordRecoveries()
+        val a = video("a")
+        engine.play(a) // a hard cut: on screen at once, and its decoder hangs while opening
+        idle(21_000)
+
+        assertTrue(recoveries.any { "No video decoder opened" in it.message })
+        assertEquals(1, playerOf(a).stops)
+    }
+
+    @Test
+    fun `a codec that hangs on release is reported as abandoned and lets go of the engine`() {
+        start()
+        val recoveries = recordRecoveries()
+        playFirst(video("a"))
+        val b = video("b")
+        engine.prepare(b)
+        val hung = playerOf(b)
+        // Media3 gives up on the release after its timeout: the codec never answered.
+        every { hung.mock.release() } answers {
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(500))
+            hung.released = true
+        }
+        hung.error(PlaybackException.ERROR_CODE_DECODING_FAILED)
+        idle(1_010)
+
+        assertTrue(recoveries.any { "abandoned" in it.message })
+        assertTrue("the slot gets a new player", fakes.last() !== hung)
+        // What the hung player still reports reaches nothing.
+        hung.firstFrame()
+        hung.end()
+        assertTrue(preloadErrors.isEmpty())
+    }
+
     // --- A decoder budget shared between players ---
 
     @Test
@@ -1214,6 +1250,8 @@ class DualVideoStateMachineTest {
             pa.error(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
             idle(1_010)
             pa.playbackState = Player.STATE_READY
+            pa.decoderOpened()
+            pa.firstFrame()
             repeat(32) {
                 pa.position += 1_000
                 idle(1_000)
@@ -1920,6 +1958,41 @@ class DualVideoStateMachineTest {
         engine.play(b)
 
         assertEquals(listOf(5_100L), pb.seeks)
+    }
+
+    @Test
+    fun `a staged live stream isn't seeked onto a timeline`() {
+        start()
+        playFirst(video("a"))
+        val b = video("b")
+        b.timeline = VideoTimeline(clock, 0L)
+        engine.prepare(b)
+        val pb = playerOf(b)
+        every { pb.mock.isCurrentMediaItemLive } returns true
+        pb.firstFrame()
+
+        clockNow = 5_000
+        engine.play(b)
+
+        assertTrue(pb.seeks.isEmpty())
+    }
+
+    @Test
+    fun `a staged clip that reached its end before its cut is reported started, then completed`() {
+        start()
+        playFirst(video("a"))
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+        pb.firstFrame()
+        pb.end() // staged at its end: ignored while it waits
+
+        engine.play(b)
+        idle(100)
+
+        assertEquals(b.playbackId, starts.last().first)
+        assertEquals(b.playbackId, completions.last())
+        assertTrue(errors.isEmpty())
     }
 
     @Test

@@ -35,6 +35,10 @@ internal fun defaultExoPlayer(
 ): ExoPlayer =
     ExoPlayer.Builder(context)
         .setPlaybackLooper(playbackLooper)
+        // Taking a surface from a player waits on its playback thread, on the main thread. A
+        // healthy one answers in milliseconds; a hung codec never does, and Media3's 2 seconds
+        // then froze the screen at every cut and dispose involving it.
+        .setDetachSurfaceTimeoutMs(DETACH_SURFACE_TIMEOUT_MS)
         // Every request the player makes, a progressive file or an HLS or DASH manifest, segment
         // or key, carries the headers of the clip it is loading. Local files ignore them.
         .setMediaSourceFactory(
@@ -136,3 +140,6 @@ internal fun earlySchedulingUs(refreshHz: Float): Long {
 /** The refresh rate of the default display's current mode, or 0 when it can't be read. */
 private fun displayRefreshHz(context: Context): Float =
     context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate ?: 0f
+
+/** How long the main thread waits for a player to let go of a surface. */
+private const val DETACH_SURFACE_TIMEOUT_MS = 1_000L

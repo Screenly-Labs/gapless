@@ -33,13 +33,16 @@ internal class SurfaceControlLayers(context: Context) : VideoSurfaces {
     override val views: Array<View> = arrayOf(view, view)
     override val shared = true
 
-    private val layers = Array(2) { slot ->
-        SurfaceControl.Builder()
-            .setName("gapless-video-$slot")
-            .setBufferSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
-            .build()
-    }
+    private val layers = Array(2) { slot -> newLayer(slot) }
     private val surfaces = Array(2) { Surface(layers[it]) }
+
+    // The view's surface size while the layers are attached.
+    private var attachedSize = Rect()
+
+    private fun newLayer(slot: Int): SurfaceControl = SurfaceControl.Builder()
+        .setName("gapless-video-$slot")
+        .setBufferSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
+        .build()
     private val players = arrayOfNulls<ExoPlayer>(2)
 
     // The slot whose layer is shown.
@@ -74,15 +77,18 @@ internal class SurfaceControlLayers(context: Context) : VideoSurfaces {
 
     private fun attach(width: Int, height: Int) {
         val parent = view.surfaceControl
+        attachedSize = Rect(0, 0, width, height)
         SurfaceControl.Transaction().apply {
-            layers.forEachIndexed { slot, layer ->
-                reparent(layer, parent)
-                setGeometry(layer, null, Rect(0, 0, width, height), Surface.ROTATION_0)
-                setLayer(layer, slot)
-                setVisibility(layer, slot == shown)
-            }
+            layers.forEachIndexed { slot, layer -> place(slot, layer, parent) }
         }.apply()
         attached = true
+    }
+
+    private fun SurfaceControl.Transaction.place(slot: Int, layer: SurfaceControl, parent: SurfaceControl) {
+        reparent(layer, parent)
+        setGeometry(layer, null, attachedSize, Surface.ROTATION_0)
+        setLayer(layer, slot)
+        setVisibility(layer, slot == shown)
     }
 
     override fun onPlayerBuilt(slot: Int, player: ExoPlayer) {
@@ -125,6 +131,23 @@ internal class SurfaceControlLayers(context: Context) : VideoSurfaces {
         Choreographer.getInstance().postFrameCallback {
             Choreographer.getInstance().postFrameCallback { then() }
         }
+    }
+
+    // The hung codec may never let go of the old layer, and a layer's surface takes one decoder at
+    // a time: the new player gets a layer of its own.
+    override fun onPlayerHung(slot: Int) = replaceLayer(slot)
+
+    private fun replaceLayer(slot: Int) {
+        val old = layers[slot]
+        val oldSurface = surfaces[slot]
+        layers[slot] = newLayer(slot)
+        surfaces[slot] = Surface(layers[slot])
+        SurfaceControl.Transaction().apply {
+            if (attached) place(slot, layers[slot], view.surfaceControl)
+            reparent(old, null)
+        }.apply()
+        oldSurface.release()
+        old.release()
     }
 
     override fun release() {

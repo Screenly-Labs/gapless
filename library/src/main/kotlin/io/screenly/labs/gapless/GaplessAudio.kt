@@ -1,6 +1,7 @@
 package io.screenly.labs.gapless
 
 import android.content.Context
+import android.os.Handler
 import android.os.Looper
 import androidx.annotation.MainThread
 import io.screenly.labs.gapless.internal.requireValidHeaders
@@ -8,6 +9,8 @@ import io.screenly.labs.gapless.internal.audio.AudioChannel
 import io.screenly.labs.gapless.internal.audio.ExoAudioEngine
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * A track for [GaplessAudio]: a file or stream with sound, such as background music or an
@@ -79,36 +82,46 @@ public sealed class GaplessAudioEvent {
  * records it (MP3 with a LAME or iTunes header, AAC in MP4).
  *
  * Like [GaplessController], it plays what it is asked to and reports what happened through
- * [events]; which track comes next is the app's choice. Create it with an application context,
- * call it on the main thread, and [close] it when done. It takes no audio focus, so it plays
+ * [events]; which track comes next is the app's choice. Create it on the main thread and [close]
+ * it when done. Its other calls are safe from any thread: called from another, they run on the
+ * main thread, where the player lives, a moment later. It takes no audio focus, so it plays
  * alongside the sound of a player's videos and pages, and nothing pauses it but the app.
  *
  * Several can play at once, for example music in one and announcements in another, with the app
  * lowering the music's [volume] while an announcement plays.
  */
-@MainThread
-public class GaplessAudio(context: Context) : AutoCloseable {
-    private val channel = AudioChannel(ExoAudioEngine(context.applicationContext))
-
+public class GaplessAudio @MainThread constructor(context: Context) : AutoCloseable {
     init {
+        // Before the player below is built, which would be left running on a thread of its own.
         check(Looper.myLooper() == Looper.getMainLooper()) { "GaplessAudio must be created on the main thread" }
     }
 
-    /** What happened to each track, in order. */
+    private val channel = AudioChannel(ExoAudioEngine(context.applicationContext))
+
+    private val main = Handler(Looper.getMainLooper())
+
+    /**
+     * What happened to each track, in order. The latest event is replayed to a new collector, so
+     * an app whose collector paused while the screen was off (`repeatOnLifecycle`) still hears of
+     * the track that started meanwhile, and can stage the next one.
+     */
     public val events: SharedFlow<GaplessAudioEvent> get() = channel.events
 
     /** The track playing now, with what its file says about itself; null when silent. */
     public val current: StateFlow<GaplessAudioState?> get() = channel.current
 
-    /** How far into the current track playback is, in milliseconds; 0 when silent. */
-    public val positionMs: Long get() = channel.positionMs
+    /**
+     * How far into the current track playback is, in milliseconds; 0 when silent. From another
+     * thread it waits up to a second for the main thread to read it, and gives 0 if it can't.
+     */
+    public val positionMs: Long get() = if (onMain()) channel.positionMs else readOnMain { channel.positionMs } ?: 0L
 
     /** The volume of everything this channel plays, 0.0 to 1.0, multiplying each track's own. */
     public var volume: Float
         get() = channel.volume
         set(value) {
             require(value in 0f..1f) { "Volume $value is outside 0.0..1.0" }
-            channel.volume = value
+            runOnMain { channel.volume = value }
         }
 
     /**
@@ -120,7 +133,7 @@ public class GaplessAudio(context: Context) : AutoCloseable {
      */
     public fun play(track: GaplessAudioTrack) {
         validate(track)
-        channel.play(track)
+        runOnMain { channel.play(track) }
     }
 
     /**
@@ -131,17 +144,38 @@ public class GaplessAudio(context: Context) : AutoCloseable {
      */
     public fun prepareNext(track: GaplessAudioTrack) {
         validate(track)
-        channel.prepareNext(track)
+        runOnMain { channel.prepareNext(track) }
     }
 
     /** Stops the sound and forgets the current and staged tracks. [play] starts again. */
     public fun stop() {
-        channel.stop()
+        runOnMain { channel.stop() }
     }
 
     /** Stops the sound and releases the player. The channel can't be used after this. */
     override fun close() {
-        channel.close()
+        runOnMain { channel.close() }
+    }
+
+    private fun onMain() = Looper.myLooper() == Looper.getMainLooper()
+
+    // Media3 throws when a player is used off the thread it was built on: an hourly announcement
+    // from a timer would otherwise crash the app the first time it ran.
+    private fun runOnMain(block: () -> Unit) {
+        if (onMain()) block() else main.post(block)
+    }
+
+    private fun <T> readOnMain(read: () -> T): T? {
+        var result: T? = null
+        val done = CountDownLatch(1)
+        main.post {
+            try {
+                result = read()
+            } finally {
+                done.countDown()
+            }
+        }
+        return if (done.await(1, TimeUnit.SECONDS)) result else null
     }
 
     private fun validate(track: GaplessAudioTrack) {

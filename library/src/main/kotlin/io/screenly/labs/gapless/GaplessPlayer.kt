@@ -2,10 +2,13 @@
 
 package io.screenly.labs.gapless
 
+import android.util.Log
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -22,7 +25,6 @@ import io.screenly.labs.gapless.internal.RotatedContainer
 import io.screenly.labs.gapless.internal.image.ImagePlayer
 import io.screenly.labs.gapless.internal.video.VideoProbe
 import io.screenly.labs.gapless.internal.web.WebPlayer
-import java.util.UUID
 
 /**
  * Renders whatever [controller] is playing.
@@ -98,35 +100,46 @@ private fun Player(
 
     // Settings that apply to running players don't build new ones; see updateVideoConfig below.
     val buildConfig = videoConfig.withoutLiveSettings()
-    val orchestrator = remember(controller, context, buildConfig, webConfig, decoders, surfaceView, probe) {
+    val built = remember(controller, context, buildConfig, webConfig, decoders, surfaceView, probe) {
+        BuiltPlayer(runCatching {
         PlayerOrchestrator(context, scope, controller.commands, videoConfig, webConfig, decoders.budget, surfaceView = surfaceView, largeGuard = decoders.largeGuard, diagnostics = probe).also { o ->
-            o.onError = { message -> controller.onPlaybackError(message) }
-            o.onPreloadError = { assetId, message -> controller.onPreloadError(assetId, message) }
-            o.onPreloadMissed = { assetId, elapsedMs -> controller.onPreloadMissed(assetId, elapsedMs) }
-            o.onShown = { playbackId, startedAt -> controller.onShown(playbackId, startedAt) }
-            o.onCompleted = { playbackId -> controller.onCompleted(playbackId) }
-            o.onDecoderLimit = { playbackId, limit -> controller.onDecoderLimit(playbackId, limit) }
+            // A player another one took over from reports nothing more; see standDown.
+            o.onError = { message -> if (!o.stoodDown) controller.onPlaybackError(message) }
+            o.onPreloadError = { assetId, message -> if (!o.stoodDown) controller.onPreloadError(assetId, message) }
+            o.onPreloadMissed = { assetId, elapsedMs -> if (!o.stoodDown) controller.onPreloadMissed(assetId, elapsedMs) }
+            o.onShown = { playbackId, startedAt -> if (!o.stoodDown) controller.onShown(playbackId, startedAt) }
+            o.onCompleted = { playbackId -> if (!o.stoodDown) controller.onCompleted(playbackId) }
+            o.onDecoderLimit = { playbackId, limit -> if (!o.stoodDown) controller.onDecoderLimit(playbackId, limit) }
             o.onRecovered = { playbackId, cause, attempt, otherOpen, message ->
-                controller.onRecovered(playbackId, cause, attempt, otherOpen, message)
+                if (!o.stoodDown) controller.onRecovered(playbackId, cause, attempt, otherOpen, message)
             }
         }
+        })
+    }
+    val orchestrator = built.result.getOrNull()
+    if (orchestrator == null) {
+        // Building starts threads and players, which can fail for want of memory; thrown here it
+        // would end the app from inside composition. The player shows nothing, and the app hears
+        // why. New settings, or the player composed again, try again.
+        val error = built.result.exceptionOrNull()
+        LaunchedEffect(built) {
+            Log.e("GaplessPlayer", "The player couldn't be built", error)
+            controller.onPlaybackError("The player couldn't be built: $error")
+        }
+        Box(modifier = modifier)
+        return
     }
 
     DisposableEffect(orchestrator) {
-        val isReady: (UUID) -> Boolean = orchestrator::isReady
-        controller.isReadyProvider = isReady
-        val position: () -> Pair<UUID, Long>? = orchestrator::videoPosition
-        controller.positionProvider = position
-        controller.onPlayerAttached()
+        controller.onPlayerAttached(orchestrator)
         onDispose {
-            // The controller can outlive this composable (e.g. in a ViewModel); don't let it keep
-            // the released orchestrator, and through it the Context and WebViews, reachable.
-            if (controller.isReadyProvider === isReady) controller.isReadyProvider = null
-            if (controller.positionProvider === position) controller.positionProvider = null
-            // Read before the players go, so the next ones resume the video where it was.
+            // Read before the players go, so the next ones resume the video where it was. The
+            // controller can outlive this composable (e.g. in a ViewModel), and lets go of the
+            // orchestrator, and through it the Context and WebViews, unless another player took
+            // over from it already.
             val resumeAt = orchestrator.videoPosition()
+            controller.onPlayerDetached(resumeAt, orchestrator)
             orchestrator.release()
-            controller.onPlayerDetached(resumeAt)
         }
     }
 
@@ -186,5 +199,20 @@ private fun Player(
                 }
             }
         }
+    }
+}
+
+/**
+ * The engines built for a [GaplessPlayer], or why they couldn't be. Released by the player's
+ * DisposableEffect; a composition that is dropped before it is applied, as a prefetched list item
+ * can be, never runs that, so they are released here then.
+ */
+private class BuiltPlayer(val result: Result<PlayerOrchestrator>) : RememberObserver {
+    override fun onRemembered() = Unit
+
+    override fun onForgotten() = Unit
+
+    override fun onAbandoned() {
+        result.getOrNull()?.release()
     }
 }

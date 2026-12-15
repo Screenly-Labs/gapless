@@ -77,6 +77,9 @@ internal class TimelineSync(
             return
         }
         if (p.playbackState != Player.STATE_READY || !p.playWhenReady) return
+        // A live stream's position is within its window, not since its start, and an RTSP camera
+        // can't take a seek: neither can be kept on a timeline.
+        if (!p.followsTimeline()) return
 
         val now = SystemClock.elapsedRealtime()
         val position = p.currentPosition

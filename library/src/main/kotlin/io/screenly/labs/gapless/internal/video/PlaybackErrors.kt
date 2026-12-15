@@ -60,6 +60,11 @@ internal fun classifyError(errorCode: Int, httpStatus: Int? = null): ErrorAction
     PlaybackException.ERROR_CODE_DECODING_FAILED,
     PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED -> ErrorAction.RETRY
 
+    // A renderer's own check failing, such as the placeholder surface a staged clip draws on
+    // failing to set up its EGL context, or a surface abandoned under the decoder: a new player
+    // usually gets past it.
+    PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK -> ErrorAction.RETRY
+
     else -> when (errorCode / 1000) {
         2 -> ErrorAction.RETRY // remaining IO errors: connection failed, timed out, unspecified
         5 -> ErrorAction.RETRY // audio track errors, e.g. HDMI output switched

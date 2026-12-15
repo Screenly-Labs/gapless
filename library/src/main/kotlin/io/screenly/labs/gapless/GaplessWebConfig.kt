@@ -24,6 +24,14 @@ import android.webkit.WebView
  * client takes them. The library also needs JavaScript and the `gapless`
  * JavaScript interface, so it turns those back on if the function removes them, with a warning in
  * the log. If the function throws, the error is logged and the WebView is used anyway.
+ * @param killHungRenderer On by default, from Android 10. A page that stops painting and stops
+ * running scripts has a hung renderer, which otherwise stops painting every page while its memory
+ * grows; the library kills it and starts its WebViews on a new one. Android ends the whole app when
+ * a renderer is killed under a WebView that doesn't handle losing it (`onRenderProcessGone`), and
+ * every WebView in the app shares one renderer: one of the app's own, or of a library it uses (an
+ * ad, a consent form, a help page), that is alive while the player runs and doesn't handle it would
+ * take the app down with the renderer. Handle it in those, or turn this off; off, a hung renderer
+ * is reported with an error that says only restarting the app helps.
  *
  * The player is rebuilt whenever its config changes, and a function is only equal to itself. Create
  * the config once, for example with `remember`, rather than on every recomposition.
@@ -34,4 +42,5 @@ public data class GaplessWebConfig(
     val allowThirdPartyCookies: Boolean = false,
     val mixedContentMode: Int = WebSettings.MIXED_CONTENT_NEVER_ALLOW,
     val configureWebView: ((WebView) -> Unit)? = null,
+    val killHungRenderer: Boolean = true,
 )

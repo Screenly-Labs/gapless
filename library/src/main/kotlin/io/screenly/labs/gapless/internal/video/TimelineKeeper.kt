@@ -11,6 +11,13 @@ import kotlin.math.abs
  * seen. Errors too large to close that way in reasonable time are fixed with a seek, at most once
  * per [SEEK_COOLDOWN_MS] so a slow seek can't turn into a loop of them.
  */
+/**
+ * Whether the clip can be kept on a timeline: not a live stream, and seekable once its timeline is
+ * known. Before that, as for a clip not yet prepared, it is taken to be a file.
+ */
+internal fun androidx.media3.common.Player.followsTimeline(): Boolean =
+    currentTimeline.isEmpty || (!isCurrentMediaItemLive && isCurrentMediaItemSeekable)
+
 internal object TimelineKeeper {
 
     sealed interface Correction {
