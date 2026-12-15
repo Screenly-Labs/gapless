@@ -51,22 +51,25 @@ internal class SurfaceControlLayers(context: Context) : VideoSurfaces {
     // Whether the layers are attached to the view's surface.
     private var attached = false
 
+    // Declared before init, which registers it: properties are set in the order they appear.
+    private val holderCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) = Unit
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+            attach(width, height)
+        }
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            // Before the view's own surface goes, or the layers would go with it.
+            SurfaceControl.Transaction().apply {
+                layers.forEach { reparent(it, null) }
+            }.apply()
+            attached = false
+        }
+    }
+
     init {
-        view.holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(holder: SurfaceHolder) = Unit
-
-            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                attach(width, height)
-            }
-
-            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                // Before the view's own surface goes, or the layers would go with it.
-                SurfaceControl.Transaction().apply {
-                    layers.forEach { reparent(it, null) }
-                }.apply()
-                attached = false
-            }
-        })
+        view.holder.addCallback(holderCallback)
     }
 
     private fun attach(width: Int, height: Int) {
@@ -125,6 +128,8 @@ internal class SurfaceControlLayers(context: Context) : VideoSurfaces {
     }
 
     override fun release() {
+        // A surface change after this would reparent layers already released.
+        view.holder.removeCallback(holderCallback)
         surfaces.forEach { it.release() }
         layers.forEach { it.release() }
     }

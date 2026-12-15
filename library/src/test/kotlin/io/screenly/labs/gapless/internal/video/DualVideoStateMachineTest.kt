@@ -196,6 +196,38 @@ class DualVideoStateMachineTest {
     }
 
     @Test
+    fun `a recorded file with no duration in its container is completed at its end, not reconnected`() {
+        start()
+        val recoveries = recordRecoveries()
+        val a = video("a")
+        playFirst(a)
+        val p = playerOf(a)
+        p.duration = C.TIME_UNSET
+        // A WebM from a phone's recorder, which has no Duration element.
+        p.videoFormat = h264().buildUpon().setContainerMimeType(MimeTypes.VIDEO_WEBM).build()
+        p.end()
+        assertEquals(listOf(a.playbackId), completions)
+        assertTrue(recoveries.isEmpty())
+    }
+
+    @Test
+    fun `a clip whose audio output is lost plays on without sound after one retry`() {
+        start()
+        val recoveries = recordRecoveries()
+        val a = PlaybackItem.Video(uri = "https://example.com/a.mp4", mimeType = "video/mp4", volume = 1f).apply { assetId = "a" }
+        playFirst(a)
+        val audioLost = PlaybackException("AudioTrack init failed", null, PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED)
+
+        playerOf(a).fire(audioLost)
+        assertFalse("an output that is renegotiating gets an ordinary retry first", playerOf(a).audioOff)
+        idle(1_100)
+        playerOf(a).fire(audioLost)
+        assertTrue(playerOf(a).audioOff)
+        assertTrue(recoveries.last().message.contains("audio output"))
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
     fun `a file reaching its end is completed as before`() {
         start()
         val a = video("a")
@@ -1269,10 +1301,13 @@ class DualVideoStateMachineTest {
 
     // --- Recovered faults ---
 
-    private data class Recovery(val id: java.util.UUID, val cause: GaplessEvent.Recovered.Cause, val attempt: Int, val otherOpen: Boolean)
+    private data class Recovery(val id: java.util.UUID, val cause: GaplessEvent.Recovered.Cause, val attempt: Int, val otherOpen: Boolean) {
+        /** Left out of equality, so tests compare what they name. */
+        var message: String = ""
+    }
 
     private fun recordRecoveries(): MutableList<Recovery> = mutableListOf<Recovery>().also { list ->
-        engine.onRecoveredCallback = { id, cause, attempt, otherOpen, _ -> list += Recovery(id, cause, attempt, otherOpen) }
+        engine.onRecoveredCallback = { id, cause, attempt, otherOpen, message -> list += Recovery(id, cause, attempt, otherOpen).also { it.message = message } }
     }
 
     @Test

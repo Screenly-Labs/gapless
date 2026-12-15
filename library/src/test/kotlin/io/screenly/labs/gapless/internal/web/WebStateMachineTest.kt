@@ -778,7 +778,9 @@ class WebStateMachineTest {
         machine.play(item)
         advancePastPaintTimeout()
 
-        assertEquals(listOf(WebStateMachine.RENDERER_HUNG), errors)
+        // Robolectric's WebView can't kill its renderer, so the message says only a restart helps.
+        assertEquals(1, errors.size)
+        assertTrue(errors.single().startsWith(WebStateMachine.RENDERER_HUNG))
         assertTrue(shown.isEmpty())
         assertEquals(0, machine.renderState.activeSlot)
         // Both slots shared the hung renderer, so both are new.
@@ -789,7 +791,7 @@ class WebStateMachineTest {
     }
 
     @Test
-    fun `a page staged while a hung page waits to paint goes on a new renderer, and the hung page is reported`() {
+    fun `a page staged while a hung page waits to paint waits for the swap, then goes on a new renderer`() {
         rendererResponds = false
         val hung = page("https://example.com/hung")
         machine.prepare(hung)
@@ -801,9 +803,14 @@ class WebStateMachineTest {
         val next = page("https://example.com/next")
         machine.prepare(next)
         scope.testScheduler.runCurrent()
-        attachViews()
+        // Held while play() waits: the host already counts the hung page as cut to.
+        assertTrue(errors.isEmpty())
+        assertSame(before.webViewB, machine.renderState.webViewB)
 
-        assertEquals(listOf(WebStateMachine.RENDERER_HUNG), errors)
+        advancePastPaintTimeout()
+        attachViews()
+        assertEquals(1, errors.size)
+        assertTrue(errors.single().startsWith(WebStateMachine.RENDERER_HUNG))
         assertTrue(shown.isEmpty())
         assertNotSame(before.webViewB, machine.renderState.webViewB)
         assertEquals(next.url, shadowOf(machine.renderState.webViewB).lastLoadedUrl)
@@ -815,7 +822,7 @@ class WebStateMachineTest {
     }
 
     @Test
-    fun `a page staged while a slow page waits to paint is staged in its place`() {
+    fun `a page staged while a slow page waits to paint is loaded once the slow page is shown`() {
         val slow = page("https://example.com/slow")
         machine.prepare(slow)
         val before = machine.renderState
@@ -827,10 +834,19 @@ class WebStateMachineTest {
         machine.prepare(next)
         scope.testScheduler.runCurrent()
         attachViews()
+        // Not loaded over the page play() waits for, which the host already counts as cut to.
+        assertEquals(slow.url, shadowOf(machine.renderState.webViewB).lastLoadedUrl)
 
+        advancePastPaintTimeout()
+        scope.testScheduler.advanceTimeBy(200) // the old slot is freed 150 ms after the swap
+        scope.testScheduler.runCurrent()
+        idleMain()
         assertTrue(errors.isEmpty())
-        assertSame(before.webViewB, machine.renderState.webViewB)
-        assertEquals(next.url, shadowOf(machine.renderState.webViewB).lastLoadedUrl)
+        assertEquals(listOf(slow.playbackId), shown)
+        assertEquals(1, machine.renderState.activeSlot)
+        // The slot the slow page left takes the next page.
+        assertSame(before.webViewA, machine.renderState.webViewA)
+        assertEquals(next.url, shadowOf(machine.renderState.webViewA).lastLoadedUrl)
     }
 
     @Test

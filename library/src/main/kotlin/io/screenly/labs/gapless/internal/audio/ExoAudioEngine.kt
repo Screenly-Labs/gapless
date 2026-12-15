@@ -2,6 +2,8 @@ package io.screenly.labs.gapless.internal.audio
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -17,14 +19,24 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.screenly.labs.gapless.GaplessAudioInfo
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /** Plays audio tracks back to back with Media3's playlist, which trims encoder padding between them. */
 @OptIn(UnstableApi::class)
 internal class ExoAudioEngine(context: Context) : AudioEngine, Player.Listener {
     override var listener: AudioEngine.Listener? = null
 
-    /** The items in the player's playlist, by playback id, for the headers and callbacks. */
-    private val items = LinkedHashMap<String, AudioItem>()
+    /**
+     * The items in the player's playlist, by playback id, for the headers and callbacks. Read on
+     * the player's loading thread too, for an item's headers, so it has to be safe across threads.
+     */
+    private val items = ConcurrentHashMap<String, AudioItem>()
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    /** How many times the item playing was retried after an error, and which item that was. */
+    private var retried = 0
+    private var retriedId: String? = null
 
     private val player: ExoPlayer = ExoPlayer.Builder(context)
         .setMediaSourceFactory(
@@ -61,6 +73,7 @@ internal class ExoAudioEngine(context: Context) : AudioEngine, Player.Listener {
     override val positionMs: Long get() = player.currentPosition.coerceAtLeast(0)
 
     override fun play(first: AudioItem, next: AudioItem?) {
+        handler.removeCallbacksAndMessages(null)
         items.clear()
         reportedStart = null
         val list = listOfNotNull(first, next)
@@ -85,6 +98,7 @@ internal class ExoAudioEngine(context: Context) : AudioEngine, Player.Listener {
     }
 
     override fun stop() {
+        handler.removeCallbacksAndMessages(null)
         player.stop()
         player.clearMediaItems()
         items.clear()
@@ -92,6 +106,7 @@ internal class ExoAudioEngine(context: Context) : AudioEngine, Player.Listener {
     }
 
     override fun release() {
+        handler.removeCallbacksAndMessages(null)
         player.removeListener(this)
         player.release()
         items.clear()
@@ -139,6 +154,20 @@ internal class ExoAudioEngine(context: Context) : AudioEngine, Player.Listener {
     override fun onPlayerError(error: PlaybackException) {
         val item = currentItem() ?: return
         Log.w(TAG, "Audio track ${item.track.id} failed: ${error.errorCodeName}", error)
+        // A dropped connection or an audio output that went away for a moment, as when HDMI
+        // renegotiates: tried again where it was, as the video engine does, before giving up.
+        val id = item.playbackId.toString()
+        if (retriedId != id) {
+            retriedId = id
+            retried = 0
+        }
+        val transient = error.errorCode / 1000 == 2 || error.errorCode / 1000 == 5
+        if (transient && retried < MAX_RETRIES) {
+            retried++
+            val delayMs = RETRY_DELAY_MS shl (retried - 1)
+            handler.postDelayed({ if (currentItem() === item) player.prepare() }, delayMs)
+            return
+        }
         // The player stops on an error. Whatever was queued after it starts over from the channel.
         items.clear()
         reportedStart = null
@@ -149,6 +178,8 @@ internal class ExoAudioEngine(context: Context) : AudioEngine, Player.Listener {
     private fun reportStart() {
         val item = currentItem() ?: return
         val id = item.playbackId.toString()
+        // Playing again: a later error starts its retries over.
+        if (player.isPlaying && retriedId == id) retried = 0
         if (reportedStart == id || !player.isPlaying) return
         reportedStart = id
         listener?.onStarted(item, info(), duration())
@@ -173,5 +204,7 @@ internal class ExoAudioEngine(context: Context) : AudioEngine, Player.Listener {
 
     private companion object {
         const val TAG = "GaplessAudio"
+        const val MAX_RETRIES = 3
+        const val RETRY_DELAY_MS = 1_000L
     }
 }

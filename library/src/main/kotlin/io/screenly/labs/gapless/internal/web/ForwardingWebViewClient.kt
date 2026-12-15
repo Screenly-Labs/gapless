@@ -15,6 +15,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.util.Log
 import androidx.annotation.RequiresApi
 
 /**
@@ -32,55 +33,68 @@ internal open class ForwardingWebViewClient : WebViewClient() {
     var target: WebViewClient = WebViewClient()
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-        target.shouldOverrideUrlLoading(view, request)
+        appCall("shouldOverrideUrlLoading", { false }) { target.shouldOverrideUrlLoading(view, request) }
 
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) =
-        target.onPageStarted(view, url, favicon)
+        appCall("onPageStarted", { Unit }) { target.onPageStarted(view, url, favicon) }
 
-    override fun onPageFinished(view: WebView, url: String?) = target.onPageFinished(view, url)
+    override fun onPageFinished(view: WebView, url: String?) = appCall("onPageFinished", { Unit }) { target.onPageFinished(view, url) }
 
-    override fun onLoadResource(view: WebView, url: String?) = target.onLoadResource(view, url)
+    override fun onLoadResource(view: WebView, url: String?) = appCall("onLoadResource", { Unit }) { target.onLoadResource(view, url) }
 
-    override fun onPageCommitVisible(view: WebView, url: String) = target.onPageCommitVisible(view, url)
+    override fun onPageCommitVisible(view: WebView, url: String) = appCall("onPageCommitVisible", { Unit }) { target.onPageCommitVisible(view, url) }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-        target.shouldInterceptRequest(view, request)
+        appCall("shouldInterceptRequest", { null }) { target.shouldInterceptRequest(view, request) }
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) =
-        target.onReceivedError(view, request, error)
+        appCall("onReceivedError", { Unit }) { target.onReceivedError(view, request, error) }
 
     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) =
-        target.onReceivedHttpError(view, request, errorResponse)
+        appCall("onReceivedHttpError", { Unit }) { target.onReceivedHttpError(view, request, errorResponse) }
 
     override fun onFormResubmission(view: WebView, dontResend: Message?, resend: Message?) =
-        target.onFormResubmission(view, dontResend, resend)
+        appCall("onFormResubmission", { Unit }) { target.onFormResubmission(view, dontResend, resend) }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) =
-        target.doUpdateVisitedHistory(view, url, isReload)
+        appCall("doUpdateVisitedHistory", { Unit }) { target.doUpdateVisitedHistory(view, url, isReload) }
 
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError?) =
-        target.onReceivedSslError(view, handler, error)
+        appCall("onReceivedSslError", { handler.cancel() }) { target.onReceivedSslError(view, handler, error) }
 
     override fun onReceivedClientCertRequest(view: WebView, request: ClientCertRequest) =
-        target.onReceivedClientCertRequest(view, request)
+        appCall("onReceivedClientCertRequest", { request.cancel() }) { target.onReceivedClientCertRequest(view, request) }
 
     override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String?, realm: String?) =
-        target.onReceivedHttpAuthRequest(view, handler, host, realm)
+        appCall("onReceivedHttpAuthRequest", { handler.cancel() }) { target.onReceivedHttpAuthRequest(view, handler, host, realm) }
 
     override fun shouldOverrideKeyEvent(view: WebView, event: KeyEvent?): Boolean =
-        target.shouldOverrideKeyEvent(view, event)
+        appCall("shouldOverrideKeyEvent", { false }) { target.shouldOverrideKeyEvent(view, event) }
 
-    override fun onUnhandledKeyEvent(view: WebView, event: KeyEvent?) = target.onUnhandledKeyEvent(view, event)
+    override fun onUnhandledKeyEvent(view: WebView, event: KeyEvent?) = appCall("onUnhandledKeyEvent", { Unit }) { target.onUnhandledKeyEvent(view, event) }
 
     override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) =
-        target.onScaleChanged(view, oldScale, newScale)
+        appCall("onScaleChanged", { Unit }) { target.onScaleChanged(view, oldScale, newScale) }
 
     override fun onReceivedLoginRequest(view: WebView, realm: String?, account: String?, args: String?) =
-        target.onReceivedLoginRequest(view, realm, account, args)
+        appCall("onReceivedLoginRequest", { Unit }) { target.onReceivedLoginRequest(view, realm, account, args) }
 
     @RequiresApi(Build.VERSION_CODES.O_MR1)
     override fun onSafeBrowsingHit(view: WebView, request: WebResourceRequest, threatType: Int, callback: SafeBrowsingResponse) =
-        target.onSafeBrowsingHit(view, request, threatType, callback)
+        appCall("onSafeBrowsingHit", { callback.backToSafety(true) }) { target.onSafeBrowsingHit(view, request, threatType, callback) }
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean = false
 }
+
+/**
+ * Runs a callback of the app's own client. One that throws would crash the app from inside
+ * WebView, so its failure is logged and [fallback] answers in its place: what the default client
+ * would do, cancelling a request that waits for an answer.
+ */
+internal inline fun <T> appCall(name: String, fallback: () -> T, call: () -> T): T =
+    try {
+        call()
+    } catch (e: Exception) {
+        Log.e("GaplessWeb", "The app's $name threw; carrying on without it", e)
+        fallback()
+    }

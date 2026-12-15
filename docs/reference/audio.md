@@ -28,8 +28,10 @@ music.close()
   header, AAC in MP4). `play` cuts to a track at once and forgets the staged one. Staging again replaces
   the staged track.
 - `events` reports `Started`, `Completed`, `Ended` and `Error` for each track, each with its `playbackId`.
-  A track that fails is reported, and the staged track, if any, plays instead; with none, the channel falls
-  silent until the next `play`.
+  A network error or an audio output that goes away for a moment, as when HDMI renegotiates, is retried
+  where the track was, up to three times with a growing delay, before it counts as failed. A track that
+  fails is reported, and the staged track, if any, plays instead; with none, the channel falls silent until
+  the next `play`.
 - `current` is the track playing with what its file says about itself: title, artist, album and cover art
   from its tags, and its length. With `positionMs`, that is enough for a now-playing card, for example a
   `GaplessAsset.Content` in a player of its own. A file without tags gives nulls.

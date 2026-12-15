@@ -1,14 +1,17 @@
 package io.screenly.labs.gapless
 
+import android.util.Log
 import androidx.annotation.MainThread
 import io.screenly.labs.gapless.internal.ContentSize
 import io.screenly.labs.gapless.internal.Framing
 import io.screenly.labs.gapless.internal.PlaybackItem
+import io.screenly.labs.gapless.internal.SafeClock
 import io.screenly.labs.gapless.internal.isVideoMimeType
 import io.screenly.labs.gapless.internal.requireValidHeaders
 import io.screenly.labs.gapless.internal.sameAs
 import io.screenly.labs.gapless.internal.PlayerCommand
 import io.screenly.labs.gapless.internal.VideoTimeline
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,7 +41,8 @@ import java.util.UUID
  *
  * @param readyTimeoutMs Upper bound on how long [play] waits for an asset that was not staged with
  * [prepareNext] to become ready. When it runs out the cut happens anyway and
- * [GaplessEvent.PreloadMissed] is emitted.
+ * [GaplessEvent.PreloadMissed] is emitted. Must be positive.
+ * @throws IllegalArgumentException if [readyTimeoutMs] isn't positive.
  */
 public class GaplessController(
     private val scope: CoroutineScope,
@@ -57,7 +61,7 @@ public class GaplessController(
         readyTimeoutMs: Long = 10_000L,
         clock: GaplessClock,
     ) : this(scope, readyTimeoutMs) {
-        this.clock = clock
+        this.clock = SafeClock(clock)
     }
 
     private val commandChannel = Channel<PlayerCommand>(Channel.UNLIMITED)
@@ -111,6 +115,7 @@ public class GaplessController(
         data class Play(val asset: GaplessAsset, val startAtMs: Long?, val cutId: UUID) : Intent
         data class ReadyToPlay(val asset: GaplessAsset, val item: PlaybackItem, val generation: Long) : Intent
         data object Stop : Intent
+        data object Close : Intent
         /** An item staged by prepareNext can be shown. */
         data class StagedReady(val asset: GaplessAsset, val item: PlaybackItem) : Intent
         data class PreloadMissed(val assetId: String, val elapsedMs: Long) : Intent
@@ -172,11 +177,35 @@ public class GaplessController(
     // A video played with a start time still ahead waits here to be sent again once it's due.
     private var heldPlay: Job? = null
 
+    // Set by close(): calls made after it are ignored, though intents sent before it still run.
+    @Volatile private var closed = false
+
     init {
+        require(readyTimeoutMs > 0) { "readyTimeoutMs must be positive, was $readyTimeoutMs" }
         scope.launch {
-            for (intent in intents) handle(intent)
+            for (intent in intents) {
+                // One intent that fails, for example on an app clock that throws, must not end the
+                // loop: every later command would be lost with it.
+                try {
+                    handle(intent)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Handling ${intent::class.simpleName} failed", e)
+                }
+            }
+        }
+        // A cancelled scope ends the loop above with nothing to stop the player, which would go on
+        // showing the last asset, sound included.
+        scope.coroutineContext[Job]?.invokeOnCompletion {
+            closed = true
+            intents.close()
+            commandChannel.trySend(PlayerCommand.Stop)
+            commandChannel.close()
         }
     }
+
+    private fun nowMs(): Long = clock.nowMs()
 
     /**
      * Starts buffering [asset] so a later [play] of it can cut immediately. [GaplessEvent.Ready]
@@ -188,6 +217,7 @@ public class GaplessController(
      */
     public fun prepareNext(asset: GaplessAsset) {
         validateAsset(asset)
+        if (closed) return
         intents.trySend(Intent.PrepareNext(asset))
     }
 
@@ -207,7 +237,7 @@ public class GaplessController(
     public fun play(asset: GaplessAsset): UUID {
         validateAsset(asset)
         val cutId = UUID.randomUUID()
-        intents.trySend(Intent.Play(asset, null, cutId))
+        if (!closed) intents.trySend(Intent.Play(asset, null, cutId))
         return cutId
     }
 
@@ -239,7 +269,7 @@ public class GaplessController(
     public fun play(asset: GaplessAsset, startAtMs: Long): UUID {
         validateAsset(asset)
         val cutId = UUID.randomUUID()
-        intents.trySend(Intent.Play(asset, startAtMs, cutId))
+        if (!closed) intents.trySend(Intent.Play(asset, startAtMs, cutId))
         return cutId
     }
 
@@ -248,7 +278,7 @@ public class GaplessController(
      * forgotten. No event is emitted for the assets taken off the screen. [play] resumes.
      */
     public fun stop() {
-        intents.trySend(Intent.Stop)
+        if (!closed) intents.trySend(Intent.Stop)
     }
 
     /**
@@ -273,9 +303,10 @@ public class GaplessController(
      * scope does.
      */
     public fun close() {
-        intents.trySend(Intent.Stop)
-        intents.close()
-        commandChannel.close()
+        if (closed) return
+        closed = true
+        // The channels close once Close is handled, after the Stop it sends has reached the player.
+        intents.trySend(Intent.Close)
     }
 
     internal fun onPreloadMissed(assetId: String, elapsedMs: Long) {
@@ -333,7 +364,7 @@ public class GaplessController(
 
     private suspend fun handle(intent: Intent) {
         when (intent) {
-            is Intent.Play, is Intent.Stop -> {
+            is Intent.Play, is Intent.Stop, is Intent.Close -> {
                 heldPlay?.cancel()
                 heldPlay = null
                 resumeAsset = null
@@ -344,12 +375,20 @@ public class GaplessController(
             else -> Unit
         }
         when (intent) {
-            is Intent.PrepareNext -> stagePrepare(intent.asset, announceReady = true)
+            // With no player, what to resume is waiting for the next one: this goes after it.
+            is Intent.PrepareNext -> if (resumeAsset != null) resumeNext = intent.asset else stagePrepare(intent.asset, announceReady = true)
             is Intent.Play -> {
-                val wait = intent.startAtMs?.let { it - clock.nowMs() } ?: 0L
-                if (wait > 0) {
+                val startAt = intent.startAtMs
+                if (startAt != null && startAt > nowMs()) {
                     heldPlay = scope.launch {
-                        delay(wait)
+                        // Waits in short steps, checking the clock each time: a clock set forward
+                        // meanwhile, as NTP does after a boot without a real-time clock, would
+                        // otherwise leave the cut waiting out the whole correction.
+                        while (true) {
+                            val now = nowMs()
+                            if (startAt <= now) break
+                            delay(minOf(startAt - now, HELD_PLAY_STEP_MS))
+                        }
                         intents.trySend(intent)
                     }
                 } else {
@@ -364,6 +403,11 @@ public class GaplessController(
                 }
             }
             is Intent.Stop -> handleStop()
+            is Intent.Close -> {
+                handleStop()
+                intents.close()
+                commandChannel.close()
+            }
             is Intent.Detached -> handleDetached(intent.videoAt)
             is Intent.Attached -> handleAttached()
             is Intent.StagedReady -> if (staged?.item === intent.item) {
@@ -659,7 +703,7 @@ public class GaplessController(
         val own = asset.timeline ?: return
         timeline = VideoTimeline(clock, own.startAtMs, own.loop)
         hasAssetTimeline = true
-        val position = timeline!!.expectedPositionAt(clock.nowMs() + JOIN_AHEAD_MS, asset.durationMs ?: 0L)
+        val position = timeline!!.expectedPositionAt(nowMs() + JOIN_AHEAD_MS, asset.durationMs ?: 0L)
         if (position > 0) startPositionMs = position
     }
 
@@ -778,6 +822,8 @@ public class GaplessController(
         // cut, so this may run for a whole clip: keep the main-thread checks few.
         const val READY_WATCH_MS = 50L
         const val EVENT_BUFFER = 64
+        const val HELD_PLAY_STEP_MS = 1_000L
+        const val TAG = "GaplessController"
     }
 }
 

@@ -35,8 +35,9 @@ internal fun InputPlayer(machine: InputStateMachine, modifier: Modifier = Modifi
             .clipToBounds(),
         contentAlignment = Alignment.Center,
     ) {
-        // One TvView per input: playing the same input again keeps it tuned.
-        key(state.inputId) {
+        // One TvView per input session: playing the same input again keeps it tuned, unless it
+        // failed, which starts a new session.
+        key(state.inputId, state.session) {
             var size by remember { mutableStateOf<ContentSize?>(null) }
             AndroidView(
                 modifier = Modifier.fitted(size, state.framing.fit),
@@ -60,7 +61,13 @@ internal fun InputPlayer(machine: InputStateMachine, modifier: Modifier = Modifi
                                 machine.onConnectionFailed(current.playbackId, "the input service disconnected")
                         })
                         setStreamVolume(state.volume)
-                        tune(state.inputId, TvContract.buildChannelUriForPassthroughInput(state.inputId))
+                        // Runs while the composition applies, where an exception from the TV input
+                        // service would crash the app: reported as the input's error instead.
+                        try {
+                            tune(state.inputId, TvContract.buildChannelUriForPassthroughInput(state.inputId))
+                        } catch (e: Exception) {
+                            machine.onConnectionFailed(state.playbackId, "tuning failed: ${e.message ?: e.javaClass.simpleName}")
+                        }
                     }
                 },
                 update = { it.setStreamVolume(current.volume) },

@@ -168,6 +168,7 @@ internal class DualVideoStateMachine(
     // A clip opened in the other slot with its tracks off, to read its formats before deciding
     // whether it can be queued behind the clip on screen; see onTracksChanged.
     private var probing: PlaybackItem.Video? = null
+    private var probeChecks = 0
 
     // The clip on screen was cut to by a seek on its own player, and waits paused for its first
     // frame; see onFirstFrame.
@@ -223,11 +224,12 @@ internal class DualVideoStateMachine(
     // --- The players ---
 
     // Each player works on a thread of ours, where an exception that escapes Media3 is caught.
-    private val playbackThreads = Array(2) { slot ->
+    private val playbackThreads = Array(2) { slot -> newPlaybackThread(slot) }
+
+    private fun newPlaybackThread(slot: Int) =
         PlaybackThread("GaplessPlayback-$slot") { error ->
             if (state[slot].crashPending.compareAndSet(false, true)) handler.post { onPlaybackThreadCrash(slot, error) }
         }
-    }
 
     private val players = arrayOf(buildPlayer(0), buildPlayer(1))
 
@@ -369,7 +371,20 @@ internal class DualVideoStateMachine(
         val item = probing ?: return false
         if (slot != inactiveSlot || !isProbing(item)) return false
         val p = players[currentSlot]
-        val shares = sharesDecoders(p.videoFormat, p.audioFormat, tracks, muted = item.volume <= 0f) ?: return false
+        val shares = sharesDecoders(p.videoFormat, p.audioFormat, tracks, muted = item.volume <= 0f)
+        if (shares == null) {
+            // The clip on screen has no formats right now, during a retry of its own say, and the
+            // probe's tracks won't be listed again: look again shortly, and after a few seconds
+            // stage the clip on its own decoder rather than leave it waiting.
+            if (probeChecks++ < MAX_PROBE_CHECKS) {
+                handler.postDelayed({ if (probing === item) decideProbe(slot, players[slot].currentTracks) }, PROBE_RECHECK_MS)
+                return false
+            }
+            Log.i(VIDEO_TAG, "Slot $slot (${item.assetId}): the clip on screen shows no formats; staged on its own decoder")
+            probing = null
+            load(slot, item)
+            return true
+        }
         probing = null
         if (shares && canQueue(item)) {
             queue(item)
@@ -424,6 +439,7 @@ internal class DualVideoStateMachine(
         val heldBack = behindAnother && largeSlots.mustWait(slot)
         if (probe) {
             probing = item
+            probeChecks = 0
             state[slot].hardCutReason = "played before its formats were read"
             state[slot].deferred = true
             openAhead(slot)
@@ -580,6 +596,15 @@ internal class DualVideoStateMachine(
         if (playedOnto?.playbackId == item.playbackId && !retired) {
             diagnostics?.cut(item.playbackId, VideoProbe.Cut.Queued)
             playedOnto = null
+            if (players[currentSlot].playbackState == Player.STATE_ENDED) {
+                // The player moved on to this clip and played it to its end before the cut was
+                // asked for. No frame is coming to report its start, and the Completed it sent went
+                // to a controller that didn't play it yet: both are reported now, so the host
+                // moves on instead of waiting on a frozen last frame.
+                onStartedCallback?.invoke(item.playbackId, System.currentTimeMillis())
+                onCompletedCallback?.invoke(item.playbackId)
+                return
+            }
             expectQueuedStart(currentSlot, item)
             return
         }
@@ -913,7 +938,13 @@ internal class DualVideoStateMachine(
     /** A stream with no end of its own, such as a camera: its media never reaches an end on purpose. */
     private fun isLiveStream(slot: Int): Boolean {
         val p = players[slot]
-        return p.isCurrentMediaItemLive || p.duration == C.TIME_UNSET
+        if (p.isCurrentMediaItemLive) return true
+        if (p.duration != C.TIME_UNSET) return false
+        // A stream with no duration has no end. A file in a recording format with none, such as a
+        // WebM recorded on a phone, a fragmented MP4 or a chunked MP3, does end, and has played
+        // through when it does. A live stream over plain HTTP is MPEG-TS or FLV, nearly always.
+        val container = (p.videoFormat ?: p.audioFormat)?.containerMimeType
+        return container !in RECORDED_CONTAINERS
     }
 
     /**
@@ -1087,21 +1118,37 @@ internal class DualVideoStateMachine(
             return
         }
         Log.w(VIDEO_TAG, "Slot $slot (${item.assetId}): ${error.errorCodeName}: $message")
+        if (probing?.playbackId == item.playbackId && isProbing(item)) {
+            // A probe that fails is never retried, since its slot is deferred, and would stay
+            // staged with no Ready and no error. Staged on its own decoder instead, it gets the
+            // usual retries, and an error if they run out.
+            probing = null
+            load(slot, item)
+            return
+        }
         if (retryWithoutAudio(slot, item, error)) return
         if (recover(slot, error, message)) return
         fail(slot, message)
     }
 
     /**
-     * A stream whose audio the player can't read fails as a whole, picture included. Played again
+     * A stream whose audio the player can't read fails as a whole, picture included, and so does
+     * a clip whose audio output is gone, as when the HDMI sink is switched off. Played again
      * without its audio, the picture shows; once only, so it can't loop. Returns whether it was.
+     * A lost audio output gets one ordinary retry first, since an output that is only
+     * renegotiating comes back. The next clip tries its sound again.
      */
     private fun retryWithoutAudio(slot: Int, item: PlaybackItem.Video, error: PlaybackException): Boolean {
-        if (state[slot].audioDropped || item.volume <= 0f || !error.isUnreadableStreamAudio()) return false
+        if (state[slot].audioDropped || item.volume <= 0f) return false
+        val reason = when {
+            error.isUnreadableStreamAudio() -> "The stream's audio can't be read; playing it without sound"
+            error.errorCode / 1000 == 5 && retries.used(slot) >= 1 -> "The audio output failed; playing the clip without sound"
+            else -> return false
+        }
         val otherOpen = otherDecoderOpen(slot)
         state[slot].audioDropped = true
         retries.spend(slot)
-        recovered(slot, GaplessEvent.Recovered.Cause.Error, otherOpen, "The stream's audio can't be read; playing it without sound")
+        recovered(slot, GaplessEvent.Recovered.Cause.Error, otherOpen, reason)
         players[slot].setAudioEnabled(false)
         players[slot].prepare()
         return true
@@ -1332,10 +1379,10 @@ internal class DualVideoStateMachine(
         // and the slot cleared. The slot still needs a new player, but starting the clip on it
         // would run a decoder nothing counts.
         old.release()
-        val p = replacePlayer(slot)
+        val p = replacePlayer(slot, newThread = true)
         if (state[slot].generation != generation || state[slot].item?.playbackId != item.playbackId) return
         p.volume = volume
-        p.setAudioEnabled(item.volume > 0f)
+        p.setAudioEnabled(item.volume > 0f && !state[slot].audioDropped)
         p.setMedia(item, position)
         p.playWhenReady = playWhenReady
         p.prepare()
@@ -1385,7 +1432,13 @@ internal class DualVideoStateMachine(
             Log.w(VIDEO_TAG, "Slot $slot: releasing the broken player failed: $e")
         }
         state[slot].crashPending.set(false)
-        replacePlayer(slot)
+        try {
+            replacePlayer(slot, newThread = true)
+        } catch (e: Throwable) {
+            // Out of memory, most likely, which is often what crashed the thread. The clip fails
+            // all the same, and the next one loaded here builds the player again.
+            Log.e(VIDEO_TAG, "Slot $slot: building a new player failed", e)
+        }
         fail(slot, message)
     }
 
@@ -1441,12 +1494,22 @@ internal class DualVideoStateMachine(
 
     // --- Building players ---
 
-    /** Puts a new player in [slot]; the caller has released the old one. */
-    private fun replacePlayer(slot: Int): ExoPlayer =
-        buildPlayer(slot).also {
+    /**
+     * Puts a new player in [slot]; the caller has released the old one. With [newThread] it gets
+     * a new playback thread too: a codec that hangs in a blocking call holds its thread for good,
+     * and a player built on that thread would wait behind it forever. The old thread is left to
+     * end once it is free, if it ever is.
+     */
+    private fun replacePlayer(slot: Int, newThread: Boolean = false): ExoPlayer {
+        if (newThread) {
+            playbackThreads[slot].quit()
+            playbackThreads[slot] = newPlaybackThread(slot)
+        }
+        return buildPlayer(slot).also {
             players[slot] = it
             surfaces.onPlayerBuilt(slot, it)
         }
+    }
 
     private fun buildPlayer(slot: Int): ExoPlayer =
         createExoPlayer(context, config, { state[slot].requestHeaders }, playbackThreads[slot].looper)
@@ -1512,6 +1575,14 @@ internal class DualVideoStateMachine(
         /** A clip placed on its timeline before it's shown is placed where it'll be this long after. */
         const val PLACE_AHEAD_MS = 100L
         const val CUT_RETRY_DELAY_MS = 150L
+        const val PROBE_RECHECK_MS = 250L
+
+        /** Containers of recorded files: one of these with no duration has an end all the same. */
+        val RECORDED_CONTAINERS = setOf(
+            "video/webm", "audio/webm", "video/x-matroska", "audio/x-matroska",
+            "video/mp4", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/flac", "audio/wav",
+        )
+        const val MAX_PROBE_CHECKS = 20
         const val SHAPE_TOLERANCE = 0.02f
         const val FIRST_FRAME_TIMEOUT_MS = 5_000L
         const val FIRST_FRAME_POLL_MS = 1_000L

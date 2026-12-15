@@ -67,6 +67,7 @@ internal fun ImagePlayer(
     onDisplayError: (ImageSlotState, String) -> Unit = { _, _ -> },
     onDisplayed: (ImageSlotState) -> Unit = {},
     onAnimationEnd: (ImageSlotState) -> Unit = {},
+    onStill: (UUID) -> Unit = {},
 ) {
     Box(modifier = modifier) {
         ImageSlot(
@@ -75,6 +76,7 @@ internal fun ImagePlayer(
             onDisplayError = onDisplayError,
             onDisplayed = onDisplayed,
             onAnimationEnd = onAnimationEnd,
+            onStill = onStill,
         )
 
         ImageSlot(
@@ -83,6 +85,7 @@ internal fun ImagePlayer(
             onDisplayError = onDisplayError,
             onDisplayed = onDisplayed,
             onAnimationEnd = onAnimationEnd,
+            onStill = onStill,
         )
     }
 }
@@ -90,6 +93,9 @@ internal fun ImagePlayer(
 /** The animated drawable a slot shows, once decoded; null for a still image. */
 private class SlotAnimation {
     var drawable: Animatable? by mutableStateOf(null)
+
+    /** True while the slot stops its own animation, whose end callback is then not the real end. */
+    var stopping = false
 }
 
 @Composable
@@ -99,6 +105,7 @@ private fun ImageSlot(
     onDisplayError: (ImageSlotState, String) -> Unit,
     onDisplayed: (ImageSlotState) -> Unit,
     onAnimationEnd: (ImageSlotState) -> Unit,
+    onStill: (UUID) -> Unit,
 ) {
     val context = LocalPlatformContext.current
     val active by rememberUpdatedState(isActive)
@@ -113,8 +120,9 @@ private fun ImageSlot(
                 .repeatCount(s.animationLoops?.let { it - 1 } ?: MovieDrawable.REPEAT_INFINITE)
                 .httpHeaders(networkHeadersOf(s.requestHeaders))
                 .onAnimationEnd {
-                    // Stopping an animation reports an end too. Only one that ran out on screen counts.
-                    if (active && animation.drawable?.isRunning == false) animationEnded(s)
+                    // Stopping an animation reports an end too, at once on Android 8 for a GIF.
+                    // Only one that ran out on screen counts.
+                    if (active && !animation.stopping && animation.drawable?.isRunning == false) animationEnded(s)
                 }
                 .build()
         }
@@ -124,7 +132,9 @@ private fun ImageSlot(
     // with a loop count, done) by its cut. Hold it until it is on screen, then start it over.
     LaunchedEffect(animation.drawable, isActive) {
         val drawable = animation.drawable ?: return@LaunchedEffect
+        animation.stopping = true
         drawable.stop()
+        animation.stopping = false
         if (isActive) drawable.start()
     }
 
@@ -151,7 +161,10 @@ private fun ImageSlot(
                 modifier = Modifier.fillMaxSize(),
                 onSuccess = { success ->
                     animation.drawable = success.result.image.asDrawable(context.resources) as? Animatable
-                    if (slot != null) onDisplayed(slot)
+                    if (slot != null) {
+                        if (animation.drawable == null) slot.playbackId?.let(onStill)
+                        onDisplayed(slot)
+                    }
                 },
                 onError = { error ->
                     if (slot != null) {

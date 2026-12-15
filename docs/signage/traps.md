@@ -19,7 +19,9 @@ Things that look like library bugs and aren't, or that only show up on some devi
 
 - **A site shows its mobile layout.** The WebView's own user agent says it's a phone. Set `userAgent` to a desktop one if the site needs it.
 - **A page with video can draw over what's stacked above it** on some WebView versions, since its video may get its own hardware surface. On the devices we've tested it stays under (`page_video_under_texture` checks this), but check a new device with that layout.
-- **A page that stops updating** may have a hung renderer. The library detects one that doesn't paint for 5 seconds and replaces it, but only on Android 10 and later; earlier versions can't kill a renderer (issue #109).
+- **A page that stops updating** may have a hung renderer. The library catches one that doesn't paint a page within 5 seconds, and checks the page on screen every 30 seconds, and replaces the renderer, but only on Android 10 and later; earlier versions can't kill a renderer, and the error then says to restart the app (issue #109).
+- A `GaplessAsset.Content` composable that throws crashes the app, even while it's only staged: Compose can't catch it. Guard what it reads.
+- An image replaced at the same URL keeps showing the old one, because Coil serves its disk cache without revalidating. Version the URL when the image changes.
 - **A page's sound** is stopped when it leaves the screen. If it isn't, that's a bug worth reporting with the page.
 - **JavaScript dialogs** (`alert`, `confirm`) are answered without showing anything, so a page can't block the screen. Set your own `WebChromeClient` through `configureWebView` to handle them differently.
 

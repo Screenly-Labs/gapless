@@ -6,7 +6,15 @@ Video failures are retried inside the player before you hear about them:
 
 - Network errors, HTTP timeouts, rate limits and 5xx responses, decoders that fail to open or are
   reclaimed, and audio output errors are retried up to three times with a growing delay. The last retry
-  rebuilds that slot's ExoPlayer. Other HTTP errors, such as 404, are reported at once.
+  rebuilds that slot's ExoPlayer on a new playback thread, so a codec that hangs inside a call, holding its
+  thread for good, doesn't hold up the new player too. Other HTTP errors, such as 404, are reported at once.
+- A clip with sound whose audio output fails twice, as when the HDMI sink is switched off, plays on without
+  sound, with a `Recovered`, rather than failing while its picture could play. The next clip tries its sound
+  again. A stream whose audio the player can't read is played without it the same way, and stays so when its
+  player is rebuilt.
+- A file with no duration in its container, such as a WebM from a phone's recorder, a fragmented MP4 or a
+  chunked MP3, completes at its end. A stream with no duration, such as MPEG-TS over HTTP, has no end, and
+  one that stops sending is reconnected.
 - A decoding error mid-stream, which usually means a damaged file, gets one retry on a new player before
   it is reported.
 - A live stream that falls behind its window jumps back to the live edge.
@@ -40,6 +48,21 @@ Video failures are retried inside the player before you hear about them:
   RTSP server is one way to get there.
 - When several players play video, give them one `GaplessDecoders` with a `maxVideoDecoders`, so they don't
   take each other's decoders; see [Sharing video decoders](players.md#sharing-video-decoders).
+- An image that doesn't load within 60 seconds, on a server that stops sending, fails: with `PreloadError`
+  while staged, or `PlaybackError` once cut to.
+- A TV input played again after it failed is tuned afresh, and an error from the TV input service while
+  tuning is reported as the input's error.
+- A page that turns out to be a file to download, such as a PDF, fails with `PreloadError` or
+  `PlaybackError`, and so does a certificate error on any address the page redirected through. A web
+  `prepareNext()` that arrives while `play()` waits for a page to paint is loaded once that page is on
+  screen, not over it.
+- A page whose refresh takes longer than 5 seconds to paint, such as a dashboard waiting for its data, gets
+  up to 60 seconds, while the page on screen stays up.
+- An exception thrown by the app's own `WebViewClient` or `WebChromeClient` is logged and the library carries
+  on as the default client would, instead of crashing the app from inside WebView.
+- A `GaplessClock` that throws, as an NTP clock may before it has synced, gives the wall clock instead. A
+  timed `play()` checks the clock every second while it waits, so a clock set forward meanwhile (a box
+  without a real-time clock, corrected by NTP after it boots) doesn't leave the cut waiting out the jump.
 
 What still reaches you:
 
@@ -55,7 +78,10 @@ What still reaches you:
   of letting Android kill the app. A page that doesn't paint within 5 seconds gets a quick script check:
   if the renderer doesn't run it either, it has hung, so the library kills it, starts both web slots on a
   fresh one and reports `PlaybackError` for the page instead of showing it. A hung renderer otherwise
-  stops painting every page while its memory keeps growing.
+  stops painting every page while its memory keeps growing. The page on screen is checked the same way
+  every 30 seconds, so a renderer that hangs while it shows is caught too. Before Android 10, or with
+  WebView running in the app's process, a renderer can't be killed: the error then says that only
+  restarting the app helps, which is the app's call.
 
 The library doesn't react to memory pressure itself: what to give up when memory runs low is the app's
 call. A staged clip holds a second decoder, tens of megabytes and more for 4K, and a staged page holds a
@@ -102,6 +128,18 @@ needs no saving: give it a `timeline` (see [a video's own timeline](sync.md#a-vi
 `startPositionMs` applies each time the clip is loaded, so a playlist that loops back to the clip
 should play it without one. A clip with a start position is staged on its own decoder rather than
 queued with `reuseDecoder`.
+
+Some failures happen where the library can't catch them:
+
+- `GaplessAsset.Content` runs the app's composable inside the player's composition, where Compose has no
+  way to catch an exception. One that throws crashes the app, even while the content is only staged. Keep
+  it free of anything that can throw.
+- Coil, which loads images, serves an image from its disk cache without asking the server whether it
+  changed, so an image replaced at the same URL keeps showing the old one until it is evicted. Give a
+  changed image a new URL, such as one with a version in its query string, or set up the app's
+  `ImageLoader` with a cache strategy that follows `Cache-Control`.
+- A large animated GIF shown at its own size on Android 8 is decoded into memory while it is drawn, where
+  running out of memory can't be caught. Keep animated GIFs at screen size or smaller there.
 
 Native crashes inside a vendor codec, and ANRs, can't be caught in-process. Run the player in its own
 process with a watchdog, as the sample app does, if that matters for your deployment.

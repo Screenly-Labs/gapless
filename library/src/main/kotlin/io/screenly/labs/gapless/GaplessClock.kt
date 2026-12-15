@@ -12,7 +12,10 @@ package io.screenly.labs.gapless
  */
 @ExperimentalGaplessApi
 public fun interface GaplessClock {
-    /** The time now, in milliseconds. Must not jump backwards in normal use. */
+    /**
+     * The time now, in milliseconds. Must not jump backwards in normal use. A call that throws, as
+     * an NTP clock may before it has synced, is answered with the wall clock instead.
+     */
     public fun nowMs(): Long
 
     public companion object {

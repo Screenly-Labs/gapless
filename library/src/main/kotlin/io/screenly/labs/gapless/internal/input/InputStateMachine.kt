@@ -18,6 +18,8 @@ internal data class InputSlotState(
     val inputId: String,
     val volume: Float,
     val framing: Framing,
+    /** A new value tunes the input afresh, in a new TvView. */
+    val session: Int = 0,
 )
 
 /**
@@ -38,6 +40,7 @@ internal class InputStateMachine(
 
     private val handler = Handler(Looper.getMainLooper())
     private var shown = false
+    private var sessions = 0
     private var lostPicture = false
 
     fun play(item: PlaybackItem.Input) {
@@ -48,8 +51,11 @@ internal class InputStateMachine(
             return
         }
         val current = renderState
-        renderState = InputSlotState(item.playbackId, item.inputId, item.volume, item.framing)
-        if (current?.inputId == item.inputId && shown) {
+        val reuse = current?.inputId == item.inputId && shown
+        // An input played again after it failed gets a new session: its TvView may be tuned to a
+        // service that went away, and showing it again would report a picture that isn't there.
+        renderState = InputSlotState(item.playbackId, item.inputId, item.volume, item.framing, if (reuse) current!!.session else ++sessions)
+        if (reuse) {
             // Already tuned and showing: the new asset takes over the picture as it is.
             handler.post { onShown?.invoke(item.playbackId) }
             return
@@ -84,12 +90,16 @@ internal class InputStateMachine(
             reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_BUFFERING
         ) return
         lostPicture = true
+        // Not shown any more: a play() of the same input after this error tunes it again,
+        // instead of reporting a picture that isn't there.
+        shown = false
         onError?.invoke("Input ${renderState?.inputId} lost its picture (reason $reason)")
     }
 
     fun onConnectionFailed(playbackId: UUID, what: String) {
         if (renderState?.playbackId != playbackId) return
         handler.removeCallbacksAndMessages(null)
+        shown = false
         onError?.invoke("Input ${renderState?.inputId}: $what")
     }
 

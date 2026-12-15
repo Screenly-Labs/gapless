@@ -29,6 +29,7 @@ import io.screenly.labs.gapless.internal.PlaybackItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -67,6 +68,15 @@ internal class WebStateMachine(
         /** How long a killed renderer gets to report its death before it is replaced anyway. */
         private const val RENDERER_DEATH_TIMEOUT_MS = 2_000L
         internal const val RENDERER_HUNG = "WebView renderer stopped responding"
+        internal const val RENDERER_HUNG_FOR_GOOD =
+            "WebView renderer stopped responding and can't be restarted on this device; restart the app"
+
+        /** How often the renderer of the page on screen is checked; see watchForHang. */
+        private const val HANG_CHECK_INTERVAL_MS = 30_000L
+
+        /** How long a refresh may take to paint before it is given up. */
+        private const val REFRESH_PATIENCE_MS = 60_000L
+        private const val MAX_REDIRECTS = 20
 
         /** Runs a trivial script in [view]'s page; false when the renderer doesn't answer in time. */
         private suspend fun runsScript(view: WebView): Boolean {
@@ -88,6 +98,10 @@ internal class WebStateMachine(
 
     /** The URL each slot was last asked to load, or null while it shows the blank page. */
     private val loadedUrls = arrayOfNulls<String>(2)
+
+    // Where each slot's page redirected to on its way: a certificate error on one of these is the
+    // page's own, as much as one on its address.
+    private val redirects = Array(2) { mutableListOf<String>() }
 
     /** The page each slot is loading or showing, for its script and readiness; null when blank. */
     private val slotItems = arrayOfNulls<PlaybackItem.Web>(2)
@@ -142,6 +156,15 @@ internal class WebStateMachine(
     /** True while play() waits for the hidden slot to paint before swapping to it. */
     private var awaitingSwap = false
 
+    // A prepare() that came while play() waited for its page; loaded once the swap is done.
+    private var heldPrepare: PlaybackItem.Web? = null
+
+    // Checks the renderer of the page on screen; see watchForHang.
+    private var hangWatch: Job? = null
+
+    // The last hung renderer couldn't be killed; see onPaintTimeout.
+    private var rendererUnkillable = false
+
     /** The page passed to [play] has been swapped in, painted (or after the paint timeout). */
     var onShown: ((playbackId: UUID) -> Unit)? = null
 
@@ -184,6 +207,10 @@ internal class WebStateMachine(
         } catch (e: Exception) {
             Log.e(TAG, "WebView is unavailable", e)
             return "WebView is unavailable: ${e.message ?: e.javaClass.simpleName}"
+        } catch (e: LinkageError) {
+            // Its native library failing to load, as it can while WebView updates.
+            Log.e(TAG, "WebView is unavailable", e)
+            return "WebView is unavailable: ${e.message ?: e.javaClass.simpleName}"
         } finally {
             publishViews()
         }
@@ -198,6 +225,7 @@ internal class WebStateMachine(
         val slot = slotOf(this)
         if (slot >= 0) {
             loadedUrls[slot] = item.url
+            redirects[slot].clear()
             setSlotItem(slot, item)
         }
         post {
@@ -314,8 +342,14 @@ internal class WebStateMachine(
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     fun prepare(item: PlaybackItem.Web) {
-        // A play() still waiting for its page to paint, in the slot this page is about to take.
-        val abandoned = awaitingSwap
+        if (awaitingSwap) {
+            // play() is still waiting for its page to paint, in the slot this page would take.
+            // The host already counts that page as cut to, so it is waited out, and this page is
+            // loaded once the swap is done, as the controller holds a prepare during its own waits.
+            heldPrepare = item
+            return
+        }
+        heldPrepare = null
         transitionJob?.cancel()
         prepareJob?.cancel()
         // The page on screen goes on refreshing while the next one is staged. A refresh that is
@@ -330,18 +364,14 @@ internal class WebStateMachine(
         }
 
         pendingItem = item
-        if (abandoned) {
-            // That page never showed and the app has moved on. Its renderer may have hung, and so
-            // would this page in it, so check it as play() would have. Both slots share the
-            // renderer: a hung one is replaced, and the page play() waited for is reported.
-            val slot = inactiveSlot
-            prepareJob = scope.launch {
-                if (!onPaintTimeout(slot)) onError?.invoke(RENDERER_HUNG)
-                if (pendingItem === item) load(item)
-            }
-            return
-        }
         load(item)
+    }
+
+    /** Loads the page a prepare() asked for while play() waited, now that the wait is over. */
+    private fun prepareHeld() {
+        val held = heldPrepare ?: return
+        heldPrepare = null
+        prepare(held)
     }
 
     private fun load(item: PlaybackItem.Web) {
@@ -356,7 +386,9 @@ internal class WebStateMachine(
         transitionJob?.cancel()
         prepareJob?.cancel()
         refreshJob?.cancel()
+        hangWatch?.cancel()
         isRefreshing = false
+        heldPrepare = null
 
         ensureViews()?.let { message ->
             pendingItem = null
@@ -393,10 +425,13 @@ internal class WebStateMachine(
             return
         }
 
-        transitionJob = scope.launch {
+        // Set now, not when the coroutine first runs: an error for the page that arrives in between
+        // has to find play() waiting, or it is dropped and the swap silently never happens. ATOMIC
+        // so the finally below runs, and clears it, even if the job is cancelled before it starts.
+        awaitingSwap = true
+        transitionJob = scope.launch(start = CoroutineStart.ATOMIC) {
             logDebug("play(): Waiting for page to visually commit before swapping...")
 
-            awaitingSwap = true
             val swap = try {
                 withTimeout(PAINT_TIMEOUT_MS) { commitDeferred?.await() }
                 logDebug("play(): Pixels painted! Swapping instantly to slot $target.")
@@ -406,7 +441,7 @@ internal class WebStateMachine(
                     Log.w(TAG, "play(): Page did not paint in time; swapping anyway.")
                     true
                 } else {
-                    onError?.invoke(RENDERER_HUNG)
+                    onError?.invoke(hungMessage())
                     false
                 }
             } catch (e: CancellationException) {
@@ -419,13 +454,18 @@ internal class WebStateMachine(
             } finally {
                 awaitingSwap = false
             }
-            if (!swap) return@launch
+            if (!swap) {
+                prepareHeld()
+                return@launch
+            }
 
             show(item, target)
 
             delay(150)
-            if (renderState.activeSlot == target) {
-                inactiveWebView?.loadBlank()
+            // The slot the old page left takes what was staged meanwhile, or the blank page.
+            when {
+                heldPrepare != null -> prepareHeld()
+                renderState.activeSlot == target -> inactiveWebView?.loadBlank()
             }
         }
     }
@@ -437,6 +477,29 @@ internal class WebStateMachine(
         onShown?.invoke(item.playbackId)
         // Its own job, not part of the transition: staging the next page cancels that one.
         if (item.refreshIntervalMs > 0L) startSeamlessRefreshLoop(item)
+        watchForHang()
+    }
+
+    /**
+     * Checks now and then that the renderer of the page on screen still runs scripts. One that
+     * hangs while a page shows would otherwise freeze it with no error for as long as it stays up,
+     * and grow until the system kills it. A busy page is given a second check before it counts.
+     */
+    private fun watchForHang() {
+        hangWatch?.cancel()
+        hangWatch = scope.launch {
+            while (true) {
+                delay(HANG_CHECK_INTERVAL_MS)
+                val slot = renderState.activeSlot
+                val view = shownView ?: continue
+                if (isRefreshing || views[slot] !== view || respondsToScript(view)) continue
+                if (!onPaintTimeout(slot)) {
+                    refreshJob?.cancel()
+                    onError?.invoke(hungMessage())
+                    break
+                }
+            }
+        }
     }
 
     private fun restartRefreshLoop() {
@@ -496,11 +559,25 @@ internal class WebStateMachine(
                     delay(150)
                     if (renderState.activeSlot == target) restoreHiddenSlot()
                 } catch (_: TimeoutCancellationException) {
-                    isRefreshing = false
                     if (!onPaintTimeout(target)) {
+                        isRefreshing = false
                         // The page on screen ran in the same renderer, so it is gone too.
-                        onError?.invoke(RENDERER_HUNG)
+                        onError?.invoke(hungMessage())
                         break
+                    }
+                    // The renderer is fine and the page is slow, such as a dashboard that waits for
+                    // its data before gapless.ready(). The page on screen stays up meanwhile, so
+                    // there is no hurry: given the same 5 seconds each time, it would never refresh.
+                    val painted = runCatching {
+                        withTimeoutOrNull(REFRESH_PATIENCE_MS - PAINT_TIMEOUT_MS) { commitDeferred?.await() }
+                    }.getOrNull() != null
+                    isRefreshing = false
+                    if (painted) {
+                        logDebug("Slow refresh ready! Swapping to slot $target.")
+                        reveal(target, item.muted)
+                        delay(150)
+                        if (renderState.activeSlot == target) restoreHiddenSlot()
+                        continue
                     }
                     Log.w(TAG, "Refresh timed out. Keeping current page visible.")
                     restoreHiddenSlot()
@@ -522,8 +599,10 @@ internal class WebStateMachine(
         transitionJob?.cancel()
         prepareJob?.cancel()
         refreshJob?.cancel()
+        hangWatch?.cancel()
         commitDeferred?.cancel()
         isRefreshing = false
+        heldPrepare = null
         pendingItem = null
         shownItem = null
         // Only a slot that holds a page. This runs on every cut to a video or an image, and
@@ -610,6 +689,8 @@ internal class WebStateMachine(
             setMuted(slot, true)
         } catch (e: Exception) {
             Log.e(TAG, "Could not replace WebView on slot $slot", e)
+        } catch (e: LinkageError) {
+            Log.e(TAG, "Could not replace WebView on slot $slot", e)
         }
     }
 
@@ -628,20 +709,31 @@ internal class WebStateMachine(
         // Both slots share one renderer. Kill it, or the new WebViews could attach to it again, and
         // wait for it to go: views made while it is still dying join it and die with it, taking the
         // next page down. On a TCL TV that next page was reported lost every time.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && view.webViewRenderProcess?.terminate() == true) {
-            val died = CompletableDeferred<Unit>()
-            rendererDied = died
-            dying.clear()
-            views.filterNotNullTo(dying)
-            withTimeoutOrNull(RENDERER_DEATH_TIMEOUT_MS) { died.await() }
+        val killed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && view.webViewRenderProcess?.terminate() == true
+        // Before Android 10, or with WebView running in the app's own process, it can't be killed,
+        // and the new views join it: say only a restart helps.
+        rendererUnkillable = !killed
+        try {
+            if (killed) {
+                val died = CompletableDeferred<Unit>()
+                rendererDied = died
+                dying.clear()
+                views.filterNotNullTo(dying)
+                withTimeoutOrNull(RENDERER_DEATH_TIMEOUT_MS) { died.await() }
+            }
+        } finally {
+            // Also when the wait is cancelled by a cut: views of the killed renderer left in the
+            // slots would take the next page down with them.
             dying.clear()
             rendererDied = null
+            commitDeferred?.cancel()
+            for (s in views.indices) replaceView(s)
+            publishViews()
         }
-        commitDeferred?.cancel()
-        for (s in views.indices) replaceView(s)
-        publishViews()
         return false
     }
+
+    private fun hungMessage(): String = if (rendererUnkillable) RENDERER_HUNG_FOR_GOOD else RENDERER_HUNG
 
     private fun createWebView(slot: Int) = PlayerWebView(context).apply {
         logDebug("createWebView(): Instantiating slot $slot")
@@ -662,6 +754,10 @@ internal class WebStateMachine(
         val client = object : ForwardingWebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 logDebug("${view.slotName()} redirecting to: ${request.url}")
+                val slot = slotOf(view)
+                if (slot >= 0 && request.isForMainFrame && redirects[slot].size < MAX_REDIRECTS) {
+                    redirects[slot] += request.url.toString()
+                }
                 return super.shouldOverrideUrlLoading(view, request)
             }
 
@@ -712,7 +808,9 @@ internal class WebStateMachine(
                 handler.cancel()
                 val slot = slotOf(view)
                 val url = error?.url
-                if (slot >= 0 && url != null && (sameAddress(url, loadedUrls[slot]) || sameAddress(url, view.url))) {
+                val pageOwn = slot >= 0 && url != null &&
+                    (sameAddress(url, loadedUrls[slot]) || sameAddress(url, view.url) || redirects[slot].any { sameAddress(url, it) })
+                if (pageOwn) {
                     val message = "SSL Error on ${view.slotName()}: ${sslErrorName(error.primaryError)}"
                     Log.e(TAG, message)
                     reportMainFrameError(view, message)
@@ -729,6 +827,17 @@ internal class WebStateMachine(
         // Answers JavaScript dialogs without showing them; see [ForwardingWebChromeClient].
         val chrome = ForwardingWebChromeClient()
         webChromeClient = chrome
+
+        // An address that turns out to be a file, such as a PDF, is downloaded, not shown, and
+        // WebView reports nothing else for it: the slot would stay blank with no error.
+        setDownloadListener { url, _, _, mimeType, _ ->
+            val slot = slotOf(this)
+            if (slot >= 0 && slotItems[slot] != null && !painted[slot]) {
+                val message = "Not a web page: $url is a file to download (${mimeType ?: "unknown type"})"
+                Log.e(TAG, message)
+                reportMainFrameError(this, message)
+            }
+        }
 
         // gapless.ready(), for pages shown only once they say so (waitForPageReady).
         val bridge = PageBridge(this)
@@ -830,10 +939,26 @@ internal fun handlesSslErrors(client: WebViewClient): Boolean = runCatching {
     ).declaringClass != WebViewClient::class.java
 }.getOrDefault(false)
 
-/** Whether two URLs name the same page, leaving out a fragment and a trailing slash. */
+/**
+ * Whether two URLs name the same page, leaving out a fragment and a trailing slash, and the
+ * differences WebView normalises away: the case of the scheme and host, and a default port.
+ */
 internal fun sameAddress(a: String?, b: String?): Boolean {
     if (a == null || b == null) return false
-    fun bare(url: String) = url.substringBefore('#').trimEnd('/')
+    fun bare(url: String): String {
+        val plain = url.substringBefore('#').trimEnd('/')
+        val uri = runCatching { java.net.URI(plain) }.getOrNull() ?: return plain
+        val scheme = uri.scheme?.lowercase() ?: return plain
+        val host = uri.host?.lowercase() ?: return plain
+        val port = when {
+            uri.port == -1 -> ""
+            scheme == "http" && uri.port == 80 -> ""
+            scheme == "https" && uri.port == 443 -> ""
+            else -> ":${uri.port}"
+        }
+        val rest = plain.substringAfter("://").substringAfter('/', "")
+        return "$scheme://$host$port/$rest".trimEnd('/')
+    }
     return bare(a) == bare(b)
 }
 

@@ -168,6 +168,7 @@ private fun Player(
                         onDisplayError = orchestrator.image::onDisplayError,
                         onDisplayed = orchestrator.image::onDisplayed,
                         onAnimationEnd = orchestrator.image::onAnimationEnd,
+                        onStill = orchestrator.image::onStill,
                     )
 
                     ContentPlayer(

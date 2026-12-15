@@ -27,6 +27,7 @@ import io.screenly.labs.gapless.internal.Framing
 import io.screenly.labs.gapless.internal.PlaybackItem
 import io.screenly.labs.gapless.internal.placedBox
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import java.util.UUID
 
 
@@ -65,6 +66,9 @@ internal class ImageStateMachine(
 
         /** How long a preload waits for the first layout before decoding at the 4K cap. */
         const val MEASURE_WAIT_MS = 1_000L
+
+        /** How long an image may take to load, staged or cut to, before it fails. */
+        const val LOAD_TIMEOUT_MS = 60_000L
 
         /** One decode at a time; a new prepare cancels the previous load anyway. */
         val loadDispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -139,7 +143,10 @@ internal class ImageStateMachine(
                 // The image only fills its placement, so that is the size to decode for.
                 val placed = if (width > 0 && height > 0) placedBox(width, height, item.framing.placement) else null
                 val (targetW, targetH) = targetSize(placed?.get(2) ?: width, placed?.get(3) ?: height)
-                val kept = loadImage(item, targetW, targetH) !== NotCached
+                // A server that stops sending, or trickles, would otherwise keep the load going
+                // for ever: Coil's client times out each read, not the whole download.
+                val kept = withTimeoutOrNull(LOAD_TIMEOUT_MS) { loadImage(item, targetW, targetH) !== NotCached }
+                    ?: throw IllegalStateException("Image didn't load in ${LOAD_TIMEOUT_MS / 1000} s")
                 withContext(owner) {
                     if (!kept) rememberNotCached(item)
                     markLoaded(item)
@@ -147,11 +154,22 @@ internal class ImageStateMachine(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                fail(item, e)
+                failStaged(item, e, owner)
             } catch (e: OutOfMemoryError) {
                 // An oversized image must not take the app down with it.
-                fail(item, e)
+                failStaged(item, e, owner)
             }
+        }
+    }
+
+    /**
+     * Reports a preload's failure on the main thread, if [item] is still the one staged: a load
+     * that fails just as the next prepare() replaces it would otherwise mark the new one failed.
+     * A cancelled job drops it, since the cancel means the item was replaced.
+     */
+    private suspend fun failStaged(item: PlaybackItem.Image, error: Throwable, owner: kotlin.coroutines.CoroutineContext) {
+        withContext(owner) {
+            if (pendingItem === item) fail(item, error)
         }
     }
 
@@ -202,8 +220,29 @@ internal class ImageStateMachine(
     private fun reportShown(playbackId: UUID) {
         if (playbackId != awaitingShown) return
         awaitingShown = null
+        showTimeout?.cancel()
         onShown?.invoke(playbackId)
+        val slot = if (renderState.slotA?.playbackId == playbackId) renderState.slotA else renderState.slotB
+        // A still image with a loop count, such as a single-frame GIF, or an animated WebP before
+        // Android 9, which decodes as a still: it has no animation to end, and an app that waits
+        // for Completed would wait for ever. Its one frame has played.
+        if (slot?.animationLoops != null && stills.contains(playbackId)) onAnimationEnd(slot)
     }
+
+    /** Images decoded as stills, by playback id; see [reportShown]. */
+    private val stills = HashSet<UUID>()
+
+    /** A slot's image decoded with no animation. */
+    fun onStill(playbackId: UUID) {
+        stills += playbackId
+        if (stills.size > NOT_CACHED_LIMIT) stills.remove(stills.first())
+        if (playbackId == awaitingShown) return // reportShown handles it
+        val active = if (renderState.activeSlot == 0) renderState.slotA else renderState.slotB
+        if (active?.playbackId == playbackId && active.animationLoops != null && awaitingShown == null) onAnimationEnd(active)
+    }
+
+    // Fails the image cut to if it doesn't show in time; see play().
+    private var showTimeout: Job? = null
 
     /** An animated image played all its loops. */
     var onCompleted: ((playbackId: UUID) -> Unit)? = null
@@ -270,11 +309,23 @@ internal class ImageStateMachine(
         renderState = renderState.copy(activeSlot = target)
         pendingItem = null
         awaitingShown = item.playbackId
+        showTimeout?.cancel()
+        // Cut to before it loaded, on a server that stalls, the slot would show its background
+        // with no error for as long as the request hangs.
+        showTimeout = scope.launch {
+            delay(LOAD_TIMEOUT_MS)
+            if (awaitingShown == item.playbackId) {
+                awaitingShown = null
+                onPlaybackError?.invoke("Image didn't load in ${LOAD_TIMEOUT_MS / 1000} s")
+            }
+        }
         if (decoded[target] == item.playbackId) reportShown(item.playbackId)
     }
 
     fun clear() {
         awaitingShown = null
+        showTimeout?.cancel()
+        showTimeout = null
         completedId = null
         decoded.fill(null)
         prepareJob?.cancel()
