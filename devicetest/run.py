@@ -294,6 +294,8 @@ def report(device, results, statuses, messages, baseline, baseline_path, changes
             notes.append(f"- {name}: the display changed mode while playing, to {', '.join(r['display_mode_changes'])}. A blank screen then is the display's.")
         if r.get("known_issue") and r.get("failures"):
             notes.append(f"- {name}: fails as expected from bug #{r['known_issue']}.")
+        for limit in r.get("limits", []):
+            notes.append(f"- {name}: more than the device manages: {limit}.")
     if notes:
         lines.append("## Notes")
         lines.append("")
@@ -487,6 +489,7 @@ def merge_rounds(rounds):
         merged["spread"] = spread
         merged["rounds"] = len(runs)
         merged["failures"] = sorted({f for r in runs for f in r.get("failures", [])})
+        merged["limits"] = sorted({f for r in runs for f in r.get("limits", [])})
         merged["cuts"] = [c for r in runs for c in r["cuts"]]
         results[name] = merged
     return statuses, messages, results

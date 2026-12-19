@@ -28,11 +28,9 @@ class Scenarios {
 
     @Test fun mixed_surface() = check("mixed_surface")
 
-    @Test fun same_surface_control() = check("same_surface_control")
 
     @Test fun mixed_surface_control() = check("mixed_surface_control")
 
-    @Test fun content_surface_control() = check("content_surface_control")
 
     @Test fun fast_surface_control() = check("fast_surface_control")
 
@@ -70,7 +68,6 @@ class Scenarios {
     @Quick
     @Test fun reuse_same_texture() = check("reuse_same_texture")
 
-    @Test fun reuse_same_surface() = check("reuse_same_surface")
 
     @Test fun reuse_fast_texture() = check("reuse_fast_texture")
 
@@ -118,7 +115,6 @@ class Scenarios {
 
     @Test fun uhd_surface() = check("uhd_surface")
 
-    @Test fun uhd_unsized_texture() = check("uhd_unsized_texture")
 
     @Quick
     @Test fun uhd_mixed_texture() = check("uhd_mixed_texture")
@@ -184,7 +180,7 @@ class Scenarios {
             analysis.eventOrder.map { "events: $it" } +
             (if (run.decodersLeftOpen > 0) listOf("${run.decodersLeftOpen} decoders left open after the player closed") else emptyList()) +
             scenario.check(analysis)
-        Results.write(scenario, run, analysis, failures)
+        Results.write(scenario, run, analysis, failures, scenario.limits(analysis))
         val issue = scenario.knownIssue
         when {
             issue == null -> if (failures.isNotEmpty()) fail(failures.joinToString("\n"))

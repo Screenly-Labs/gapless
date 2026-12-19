@@ -18,7 +18,7 @@ object Results {
     private val dir: File
         get() = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "results").apply { mkdirs() }
 
-    fun write(scenario: Scenario, run: ScenarioRunner.Run, analysis: Analysis, failures: List<String>) {
+    fun write(scenario: Scenario, run: ScenarioRunner.Run, analysis: Analysis, failures: List<String>, limits: List<String>) {
         val json = JSONObject()
             .put("scenario", scenario.name)
             .put("config", scenario.config.toString())
@@ -26,6 +26,7 @@ object Results {
             .put("refresh_hz", analysis.refreshHz)
             .put("frame_source", JSONObject(analysis.frameSource.mapKeys { it.key.toString() }))
             .put("failures", JSONArray(failures))
+            .put("limits", JSONArray(limits))
             .put("problems", JSONArray(run.problems))
             .put("known_issue", scenario.knownIssue ?: JSONObject.NULL)
             .put("event_order", JSONArray(analysis.eventOrder))

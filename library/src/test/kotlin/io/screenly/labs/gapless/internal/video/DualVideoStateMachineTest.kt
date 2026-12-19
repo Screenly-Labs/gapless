@@ -765,6 +765,41 @@ class DualVideoStateMachineTest {
     }
 
     @Test
+    fun `clips of unknown size that are all above 1080p cut hard, each taking the decoder of the one before`() {
+        val guard = LargeVideoGuard(1)
+        start(largeGuard = guard)
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        pa.videoTrack(3840, 2160)
+
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+        assertEquals("opened without a decoder to read its size", 0, pb.preparesSinceMedia)
+        pb.videoTrack(3840, 2160)
+        assertTrue("parked once it is known to be large", pb.videoOff)
+        assertTrue("its cut is not held up", engine.isStagedReady)
+
+        val shown = engine.renderState.activeSlot
+        engine.play(b)
+        assertNull("the outgoing clip gives up its decoder", pa.uri)
+        assertFalse("its video is turned on for the cut", pb.videoOff)
+        pb.firstFrame()
+        assertEquals(1 - shown, engine.renderState.activeSlot)
+        playerOf(b).playbackState = Player.STATE_READY
+        assertTrue("the clip on screen holds the large decoder", guard.anyHeldBesides(Any()))
+
+        val c = video("c")
+        engine.prepare(c)
+        val pc = playerOf(c)
+        assertEquals("opened without a decoder to read its size", 0, pc.preparesSinceMedia)
+        pc.videoTrack(3840, 2160)
+        assertTrue("the next one is parked behind it in turn", pc.videoOff)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
     fun `a staged large clip is parked when another player's clip takes a large decoder`() {
         val guard = LargeVideoGuard(1)
         start(largeGuard = guard)
