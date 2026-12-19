@@ -495,11 +495,17 @@ internal class WebStateMachine(
                 if (isRefreshing || views[slot] !== view || respondsToScript(view)) continue
                 if (!onPaintTimeout(slot)) {
                     refreshJob?.cancel()
+                    restageLost()
                     onError?.invoke(hungMessage())
                     break
                 }
             }
         }
+    }
+
+    /** Loads the staged page again after its WebView went with a hung renderer. */
+    private fun restageLost() {
+        pendingItem?.let(::load)
     }
 
     private fun restartRefreshLoop() {
@@ -562,6 +568,8 @@ internal class WebStateMachine(
                     if (!onPaintTimeout(target)) {
                         isRefreshing = false
                         // The page on screen ran in the same renderer, so it is gone too.
+                        hangWatch?.cancel()
+                        restageLost()
                         onError?.invoke(hungMessage())
                         break
                     }

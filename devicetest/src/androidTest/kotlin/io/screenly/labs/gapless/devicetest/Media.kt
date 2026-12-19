@@ -25,9 +25,15 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.screenly.labs.gapless.GaplessAsset
 import io.screenly.labs.gapless.GaplessPlacement
 
-/** The sample media the scenarios play, from the sample app's assets. */
+/**
+ * The sample media the scenarios play, from the sample app's assets. Pages only a scenario plays
+ * are in this module's own, under `src/main/assets/pages`.
+ */
 object Media {
     private const val ROOT = "file:///android_asset/samples/"
+
+    /** Pages only the scenarios play, in this module's own assets. */
+    private const val PAGES = "file:///android_asset/pages/"
 
     /** A file and what is known about it. [fps] is 0 for an image or a page. */
     /** What plays a sample: one of the library's asset types, or the app's own Compose content. */
@@ -90,6 +96,10 @@ object Media {
         "page_video" to Sample("web_video.html", Kind.Web, "text/html", durationMs = 16_000),
         // A page that stops responding as it loads.
         "page_hung" to Sample("broken_hung_web.html", Kind.Web, "text/html", durationMs = 4_000),
+        // Pages that stop responding once they are on screen: for good after 3 s, and for 5 s over
+        // the library's first check of the page on screen, 30 s in.
+        "page_hangs_on_screen" to Sample("${PAGES}hangs_on_screen.html", Kind.Web, "text/html", durationMs = 45_000),
+        "page_busy_on_screen" to Sample("${PAGES}busy_on_screen.html", Kind.Web, "text/html", durationMs = 40_000),
         // Loading this kills the page's renderer.
         "page_crash" to Sample("chrome://crash", Kind.Web, "text/html", durationMs = 4_000),
         "broken_garbage" to video("broken_garbage_mp4.mp4", "video/mp4", 1920, 1080, 30),

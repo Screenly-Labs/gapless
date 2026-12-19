@@ -163,6 +163,8 @@ class Scenarios {
 
     @Test fun broken_pages_texture() = check("broken_pages_texture")
 
+    @Test fun hung_on_screen_texture() = check("hung_on_screen_texture")
+
     private fun check(name: String) {
         val scenario = Scenario.all.getValue(name)
         Results.clear(name)

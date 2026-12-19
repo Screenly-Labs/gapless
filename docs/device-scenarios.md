@@ -84,6 +84,7 @@ The scenarios also run as ordinary instrumented tests (`./gradlew :devicetest:co
 | `trim_memory_texture` | tells the app memory is critically low, twice | keep playing |
 | `broken_texture` | three broken files between good ones | get past them |
 | `broken_pages_texture` | a page whose renderer crashes and one that hangs | get past them |
+| `hung_on_screen_texture` | a page that is busy for 5 s while it shows, then one that hangs for good 3 s after it is shown, with a page staged behind it | leave the busy page alone, report the hung one once within 42 s of its start, and cut to the staged page within 250 ms of when it was due |
 | `audio_only_texture` | an M4A and an MP3 with no video track, given as videos | play both over the player's background, report each started, and play the clips after them |
 | `animated_texture` | animated GIF and WebP, 4 loops | complete a GIF set to play 3 times on every loop, miss no preload, start no later than on the first loop |
 | `images_texture` | every image type back to back, twice | |
@@ -93,7 +94,7 @@ The scenarios also run as ordinary instrumented tests (`./gradlew :devicetest:co
 
 A scenario whose clips no decoder on the device declares it can play is skipped, not failed: the 4K ones on a 1080p chip, for example.
 
-The media is the sample app's, from `app/src/main/assets/samples`.
+The media is the sample app's, from `app/src/main/assets/samples`. A page that only a scenario plays is in the scenarios' own assets, `devicetest/src/main/assets/pages`.
 
 ## When a scenario fails
 
