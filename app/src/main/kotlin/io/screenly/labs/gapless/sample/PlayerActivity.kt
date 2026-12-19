@@ -89,10 +89,18 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_BACKGROUND = "background"
         const val EXTRA_SERVER = "server"
         const val EXTRA_HEADER = "header"
+        const val EXTRA_DIM = "dim"
         private const val DEFAULT_PLAYLIST = "mixed"
     }
 
     private var music: BackgroundMusic? = null
+
+    /**
+     * How dark a black layer over the whole screen is, from 0 (none, the default) to 1 (black):
+     * --ef dim 0.97 keeps a TV that plays tests in a room from lighting it up. The players play and
+     * report as usual underneath, but a recording or a photo of the screen shows little.
+     */
+    private val dim by lazy { intent.getFloatExtra(EXTRA_DIM, 0f).coerceIn(0f, 1f) }
 
     override fun onDestroy() {
         music?.close()
@@ -267,6 +275,7 @@ class PlayerActivity : ComponentActivity() {
                     // The library falls back to TextureView when the player is rotated.
                     VideoPathLabel(controllers, surfaceView = videoConfig.surfaceView && rotation == GaplessRotation.Deg0)
                     if (showClock) DeviceClock()
+                    Dim(dim)
                 }
             }
         }
@@ -363,6 +372,7 @@ class PlayerActivity : ComponentActivity() {
                     }
                     VideoPathLabel(runners.map { it.controller }, surfaceView = videoConfig.surfaceView)
                     if (showClock) SharedClock(sync, runner)
+                    Dim(dim)
                 }
             }
         }
@@ -431,6 +441,12 @@ private fun SharedClock(sync: ClockSync, runner: SyncedRunner) {
                 .padding(horizontal = 12.dp, vertical = 4.dp),
         )
     }
+}
+
+/** A black layer over everything drawn before it, [alpha] dark; nothing at 0. */
+@Composable
+private fun Dim(alpha: Float) {
+    if (alpha > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = alpha)))
 }
 
 /**

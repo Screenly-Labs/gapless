@@ -20,6 +20,7 @@ That builds and installs the scenario app, plays every scenario in turn on the d
 | `devicetest/run.py --save-baseline` | everything, then keeps the scenarios that passed as the device's baseline on this computer |
 | `devicetest/run.py --publish` | everything, then writes the device's page in `docs/devices/` |
 | `devicetest/run.py --skip-build` | reinstalls the APKs already built |
+| `devicetest/run.py --dim 0.97` | covers the screen with a black layer that dark, from 0 to 1, so a TV playing scenarios doesn't light up the room; `GAPLESS_DIM` sets the default. The numbers come from the players, not the screen, so they don't change. `page_video_under_texture` judges screenshots and is never dimmed |
 | `devicetest/run.py --report <folder>` | rebuilds the report from an earlier run's folder, with no device; add `--save-baseline` or `--publish` to do those from it |
 
 The script uses `adb` as it is set up, so `ANDROID_SERIAL` and `ANDROID_ADB_SERVER_PORT` work as usual. It exits with 1 when a scenario failed and 3 when every scenario passed but a number got worse than the device's baseline.

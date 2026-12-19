@@ -72,6 +72,16 @@ class ScenarioRunner(private val scenario: Scenario) {
     private val decoders = GaplessDecoders(scenario.maxVideoDecoders, scenario.maxLargeVideoDecoders)
     private var config = scenario.config
 
+    /**
+     * How dark a black layer over the players is (run.py --dim), or 0 for none. A scenario that
+     * judges screenshots of the screen is never dimmed.
+     */
+    private val dim = if (scenario.actions.any { it.second is Scenario.Action.Screenshot }) {
+        0f
+    } else {
+        InstrumentationRegistry.getArguments().getString("dim")?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 0f
+    }
+
     fun run(): Run = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val count = maxOf(scenario.players.size, scenario.steps.maxOfOrNull { it.size } ?: 0, 1)
@@ -147,7 +157,7 @@ class ScenarioRunner(private val scenario: Scenario) {
     private fun show() {
         activity.onActivity {
             it.videoConfig.value = config
-            it.show(controllers.mapIndexed { i, c -> c to recorder.forPlayer(i) }, decoders, scenario.rotation)
+            it.show(controllers.mapIndexed { i, c -> c to recorder.forPlayer(i) }, decoders, scenario.rotation, dim)
         }
     }
 

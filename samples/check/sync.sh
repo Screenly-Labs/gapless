@@ -14,6 +14,8 @@ set -u
 LEADER=$1; FOLLOWER=$2; SECS=${3:-90}
 shift 2; [ $# -gt 0 ] && shift
 [ $# -gt 0 ] || set -- --es playlist mixed --ef volume 0
+# GAPLESS_DIM=0.97 darkens both screens, as in soak.sh.
+[ -n "${GAPLESS_DIM:-}" ] && set -- "$@" --ef dim "$GAPLESS_DIM"
 HERE=$(cd "$(dirname "$0")" && pwd)
 PKG=io.screenly.labs.gapless.sample
 OUT=${SYNC_OUT:-sync-$(date +%Y%m%d-%H%M)}

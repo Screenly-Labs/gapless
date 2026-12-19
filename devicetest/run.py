@@ -124,6 +124,8 @@ def run_scenarios(args):
             cmd += ["-e", "annotation", f"{PACKAGE}.Quick"]
     if args.risky:
         cmd += ["-e", "risky", "true"]
+    if args.dim:
+        cmd += ["-e", "dim", str(args.dim)]
     cmd.append(RUNNER)
     statuses = {}
     messages = {}
@@ -404,6 +406,8 @@ def main():
     parser.add_argument("--quick", action="store_true", help="run the quick scenarios only")
     parser.add_argument("--only", help="comma-separated scenario names")
     parser.add_argument("--risky", action="store_true", help="also run the scenarios that can leave the decoders broken until a reboot; best with --only")
+    parser.add_argument("--dim", type=float, default=float(os.environ.get("GAPLESS_DIM") or 0),
+                        help="cover the screen with a black layer this dark, from 0 to 1 (default $GAPLESS_DIM, or 0), for a TV in a room people work in")
     parser.add_argument("--skip-build", action="store_true", help="install the APKs already built")
     parser.add_argument("--save-baseline", action="store_true", help="keep this run's passing scenarios as the device's baseline")
     parser.add_argument("--baselines", default=os.environ.get("GAPLESS_BASELINES", os.path.join(ROOT, "devicetest/baselines")),
