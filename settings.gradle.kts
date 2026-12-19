@@ -19,5 +19,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "gapless"
 include(":library")
+include(":probe")
 include(":app")
 include(":devicetest")

@@ -29,6 +29,7 @@ adb shell am start -S -n io.screenly.labs.gapless.sample/.MainActivity --es play
 
 - `--ef volume 0` mutes the videos. The default is `1`.
 - `--ez clock true` shows the device clock overlay.
+- `--ez probe true` runs [`GaplessProbe`](../docs/reference/probe.md) instead of playing, and shows and logs what it measured and suggests (`adb logcat -s GaplessPlayer`). `--ez probe4k true` says the content has 4K; `--ez probeTwoLarge false` skips trying two 4K decoders at once.
 - `--ef dim 0.97` covers the screen with a black layer that dark, from `0` (none, the default) to `1`, so a TV playing tests doesn't light up the room. Playback and the logs are unchanged; a recording of the screen shows little. `soak.sh`, `check.sh` and `sync.sh` add it when `GAPLESS_DIM` is set, for example `export GAPLESS_DIM=0.97`.
 - `--es ids a,b,c` plays just those assets, in that order, instead of a playlist.
 - An id that is a URL, such as `--es ids rtsp://camera/live,h264_1080p30`, plays that address as a video for 20 seconds, or for `--ei urlMs` milliseconds. `--ez rtspTcp true` asks for those streams over TCP (`GaplessRtspTransport.Tcp`).

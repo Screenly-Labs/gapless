@@ -18,7 +18,7 @@ Use TextureView unless one of these applies:
 
 - **Video next to a busy page.** A TextureView frame redraws the whole window, pages included, so an animated page beside video makes the video stutter. A SurfaceView is composited by the system, often straight from the decoder, and isn't slowed down by the page.
 - **4K on a weak GPU.** A TextureView frame is scaled by the GPU. On a Fire TV Stick 4K a 4K clip through a TextureView showed a quarter to two thirds of its frames, and all of them through a SurfaceView. That stick leaks memory on SurfaceView (see below), so encode for it at 1080p instead.
-- **4K output.** On many boxes the app's window is 1080p even when the display is 4K, and TextureView video is drawn into that window. Only a SurfaceView puts 4K pixels on a 4K screen.
+- **4K output.** On many boxes the app's window is 1080p even when the display is 4K, and TextureView video is drawn into that window. Only a SurfaceView puts 4K pixels on a 4K screen. Some TVs go further: a TV with a MediaTek T56 gives apps a 1280x720 window on its 1080p panel, so 1080p video on TextureView shows at 720p there. [`GaplessProbe`](../reference/probe.md) reports the window and the display.
 
 What SurfaceView costs:
 
@@ -75,6 +75,6 @@ Each player of video needs two decoders for seamless cuts. A device with two har
 | A device whose `Recovered` events show decoder faults | `maxVideoDecoders` set to the number of players of video, remembered for that device, and `reuseDecoder = true` with content encoded alike |
 | Any device, with content you encode yourself | encode it alike and add `reuseDecoder = true` |
 | Video beside animated pages | `surfaceView = true` |
-| Unknown | defaults, run the [device scenarios](../device-scenarios.md), then adjust |
+| Unknown | run [`GaplessProbe`](../reference/probe.md) on it and start from its suggestion, or the defaults; then run the [device scenarios](../device-scenarios.md) and adjust |
 
 [Tested devices](../devices/README.md) has a section per device with what worked.

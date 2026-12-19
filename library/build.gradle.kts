@@ -155,7 +155,8 @@ afterEvaluate {
             }
             maven {
                 name = "CentralPortalBundle"
-                url  = uri(layout.buildDirectory.dir("central-bundle").get().asFile)
+                // One bundle for both artifacts, uploaded together.
+                url  = uri(rootProject.layout.buildDirectory.dir("central-bundle").get().asFile)
             }
         }
     }
