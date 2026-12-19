@@ -8,6 +8,7 @@ import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.screenly.labs.gapless.internal.Engine
 import io.screenly.labs.gapless.internal.Framing
 import io.screenly.labs.gapless.internal.PlaybackItem
 import java.util.UUID
@@ -31,7 +32,7 @@ internal class InputStateMachine(
     private val context: Context,
     /** Why an input can't be shown, or null if it can; tests replace the device's own list. */
     private val check: ((String) -> String?)? = null,
-) {
+) : Engine<PlaybackItem.Input> {
     var renderState: InputSlotState? by mutableStateOf(null)
         private set
 
@@ -43,7 +44,12 @@ internal class InputStateMachine(
     private var sessions = 0
     private var lostPicture = false
 
-    fun play(item: PlaybackItem.Input) {
+    /** Nothing to stage: an input is tuned at its cut. */
+    override fun prepare(item: PlaybackItem.Input) = Unit
+
+    override val isStagedReady: Boolean get() = true
+
+    override fun play(item: PlaybackItem.Input) {
         handler.removeCallbacksAndMessages(null)
         (check ?: ::unavailable)(item.inputId)?.let { problem ->
             renderState = null
@@ -69,7 +75,7 @@ internal class InputStateMachine(
         }, PICTURE_TIMEOUT_MS)
     }
 
-    fun clear() {
+    override fun clear() {
         handler.removeCallbacksAndMessages(null)
         renderState = null
         shown = false

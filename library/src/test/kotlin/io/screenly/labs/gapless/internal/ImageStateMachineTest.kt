@@ -330,7 +330,7 @@ class ImageStateMachineTest {
             Thread.sleep(5)
         }
         assertTrue(machine.renderState.slotB!!.loaded)
-        assertTrue(machine.isPrepareComplete)
+        assertTrue(machine.isStagedReady)
     }
 
     @Test
@@ -349,9 +349,9 @@ class ImageStateMachineTest {
             Thread.sleep(5)
         }
         assertTrue(machine.renderState.slotB!!.loaded)
-        assertFalse(machine.isPrepareComplete, "the preload's result is gone, so the slot's own decode is what makes it ready")
+        assertFalse(machine.isStagedReady, "the preload's result is gone, so the slot's own decode is what makes it ready")
         machine.onDisplayed(machine.renderState.slotB!!)
-        assertTrue(machine.isPrepareComplete)
+        assertTrue(machine.isStagedReady)
 
         machine.play(imageItem("other.jpg"))
         val again = imageItem("anim.gif")
@@ -359,9 +359,9 @@ class ImageStateMachineTest {
         testScheduler.advanceUntilIdle()
         assertTrue(machine.renderState.slotA!!.loaded, "the slot loads it at once")
         assertEquals(1, loads, "no second preload of a model the cache won't keep")
-        assertFalse(machine.isPrepareComplete)
+        assertFalse(machine.isStagedReady)
         machine.onDisplayed(machine.renderState.slotA!!)
-        assertTrue(machine.isPrepareComplete)
+        assertTrue(machine.isStagedReady)
     }
 
     @Test
@@ -421,7 +421,7 @@ class ImageStateMachineTest {
     @Test
     fun `a decode failure on the image on screen is a playback error`() {
         val messages = mutableListOf<String>()
-        machine.onPlaybackError = { messages += it }
+        machine.onError = { messages += it }
         val item = imageItem("photo.jpg")
         machine.play(item)
 
@@ -432,7 +432,7 @@ class ImageStateMachineTest {
     @Test
     fun `a decode failure on a staged image fails its preload once`() {
         val failed = mutableListOf<String>()
-        machine.onError = { assetId, _ -> failed += assetId }
+        machine.onPreloadError = { assetId, _ -> failed += assetId }
         val item = imageItem("photo.jpg").apply { assetId = "poster" }
         machine.prepare(item)
         // As handed to the slot once its preload finished.
@@ -441,13 +441,13 @@ class ImageStateMachineTest {
         machine.onDisplayError(slot, "out of memory")
         machine.onDisplayError(slot, "out of memory")
         assertEquals(listOf("poster"), failed)
-        assertFalse(machine.isPrepareComplete)
+        assertFalse(machine.isStagedReady)
     }
 
     @Test
     fun `an error from a staged slot still waiting for its preload is ignored`() {
         val failed = mutableListOf<String>()
-        machine.onError = { assetId, _ -> failed += assetId }
+        machine.onPreloadError = { assetId, _ -> failed += assetId }
         val item = imageItem("photo.jpg").apply { assetId = "poster" }
         machine.prepare(item)
         val slot = machine.renderState.slotB!!
@@ -464,8 +464,8 @@ class ImageStateMachineTest {
     @Test
     fun `a decode failure on a slot no longer in use is ignored`() {
         val reported = mutableListOf<String>()
-        machine.onError = { _, message -> reported += message }
-        machine.onPlaybackError = { reported += it }
+        machine.onPreloadError = { _, message -> reported += message }
+        machine.onError = { reported += it }
         machine.play(imageItem("first.jpg"))
         val old = machine.renderState.slotB!!
         machine.play(imageItem("second.jpg"))

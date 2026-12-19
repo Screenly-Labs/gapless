@@ -62,7 +62,7 @@ class ImageReplayTest {
         repeat(4) {
             val item = PlaybackItem.Image(bitmap)
             compose.runOnIdle { machine.prepare(item) }
-            compose.waitUntil(5_000) { idleMain(); machine.isPrepareComplete }
+            compose.waitUntil(5_000) { idleMain(); machine.isStagedReady }
             compose.runOnIdle { machine.play(item) }
             compose.waitUntil(3_000) { idleMain(); item.playbackId in shown }
         }

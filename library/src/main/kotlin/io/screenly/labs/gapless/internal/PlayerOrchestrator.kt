@@ -172,14 +172,15 @@ internal class PlayerOrchestrator(
         preparedPlaybackId == playbackId && isStagedReady(lastPreparedContent)
 
     /** Whether the engine for [kind] has its staged item ready to cut to. */
-    private fun isStagedReady(kind: ActiveContent): Boolean = when (kind) {
-        ActiveContent.IMAGE -> image.isPrepareComplete
-        ActiveContent.WEB   -> web.pageCommitted
-        ActiveContent.VIDEO -> video.isNextReady
-        // Nothing to stage: an input is tuned at its cut.
-        ActiveContent.INPUT -> true
-        ActiveContent.CONTENT -> content.isPrepareComplete
-        ActiveContent.NONE  -> false
+    private fun isStagedReady(kind: ActiveContent): Boolean = engine(kind)?.isStagedReady == true
+
+    private fun engine(kind: ActiveContent): Engine<*>? = when (kind) {
+        ActiveContent.VIDEO -> video
+        ActiveContent.IMAGE -> image
+        ActiveContent.WEB -> web
+        ActiveContent.INPUT -> input
+        ActiveContent.CONTENT -> content
+        ActiveContent.NONE -> null
     }
 
     private val commandJob: Job
@@ -207,22 +208,22 @@ internal class PlayerOrchestrator(
     var onRecovered: ((playbackId: UUID, cause: GaplessEvent.Recovered.Cause, attempt: Int, otherDecoderOpen: Boolean, message: String) -> Unit)? = null
 
     init {
-        video.onErrorCallback = { message -> onError?.invoke(message) }
-        video.onPreloadErrorCallback = { assetId, message -> onPreloadError?.invoke(assetId, message) }
-        video.onStartedCallback = { playbackId, startedAt ->
+        video.onError = { message -> onError?.invoke(message) }
+        video.onPreloadError = { assetId, message -> onPreloadError?.invoke(assetId, message) }
+        video.onStarted = { playbackId, startedAt ->
             onShown?.invoke(playbackId, startedAt)
             // The clip's picture is on its surface; give the window a couple of frames to
             // show it before the image or page that covers it goes.
             if (cover != ActiveContent.NONE) coverHandler.postDelayed(::uncover, UNCOVER_DELAY_MS)
         }
-        video.onCompletedCallback = { playbackId -> onCompleted?.invoke(playbackId) }
-        video.onRecoveredCallback = { playbackId, cause, attempt, otherOpen, message ->
+        video.onCompleted = { playbackId -> onCompleted?.invoke(playbackId) }
+        video.onRecovered = { playbackId, cause, attempt, otherOpen, message ->
             onRecovered?.invoke(playbackId, cause, attempt, otherOpen, message)
         }
         web.onError = { message -> onError?.invoke(message) }
         web.onPreloadError = { assetId, message -> onPreloadError?.invoke(assetId, message) }
-        image.onError = { assetId, message -> onPreloadError?.invoke(assetId, message) }
-        image.onPlaybackError = { message -> onError?.invoke(message) }
+        image.onPreloadError = { assetId, message -> onPreloadError?.invoke(assetId, message) }
+        image.onError = { message -> onError?.invoke(message) }
         image.onCompleted = { playbackId -> onCompleted?.invoke(playbackId) }
         image.onShown = { playbackId ->
             onShown?.invoke(playbackId, System.currentTimeMillis())
@@ -330,8 +331,7 @@ internal class PlayerOrchestrator(
             is PlaybackItem.Video -> video.prepare(item)
             is PlaybackItem.Image -> image.prepare(item)
             is PlaybackItem.Web -> web.prepare(item)
-            // Nothing to stage: an input is tuned at its cut.
-            is PlaybackItem.Input -> Unit
+            is PlaybackItem.Input -> input.prepare(item)
             is PlaybackItem.Content -> content.prepare(item)
         }
         lastPreparedContent = kind
@@ -344,13 +344,7 @@ internal class PlayerOrchestrator(
     private fun clearStagedExcept(kind: ActiveContent) {
         for (other in STAGED_KINDS) {
             if (other == kind || other == activeContent) continue
-            when (other) {
-                ActiveContent.VIDEO -> clearVideo()
-                ActiveContent.IMAGE -> image.clear()
-                ActiveContent.WEB -> web.clear()
-                ActiveContent.CONTENT -> content.clear()
-                ActiveContent.INPUT, ActiveContent.NONE -> Unit
-            }
+            if (other == ActiveContent.VIDEO) clearVideo() else engine(other)?.clear()
         }
     }
 
@@ -391,10 +385,10 @@ internal class PlayerOrchestrator(
         if (previous == activeContent) return
         if (activeContent == ActiveContent.INPUT && previous != ActiveContent.NONE) {
             // Tuning takes most of a second; what the player showed stays until the picture comes.
-            cover = previous
+            coverWith(previous)
             coverHandler.postDelayed(::uncover, INPUT_UNCOVER_TIMEOUT_MS)
         } else if (surfaceView && activeContent == ActiveContent.VIDEO && previous != ActiveContent.NONE) {
-            cover = previous
+            coverWith(previous)
             coverHandler.postDelayed(::uncover, UNCOVER_TIMEOUT_MS)
         } else {
             if (surfaceView && previous == ActiveContent.VIDEO) {
@@ -403,6 +397,14 @@ internal class PlayerOrchestrator(
             }
             cleanup(previous)
         }
+    }
+
+    /** Keeps what [previous] showed up over the asset that replaced it, until that one has a picture. */
+    private fun coverWith(previous: ActiveContent) {
+        cover = previous
+        // A page kept as a cover would go on being refreshed and checked, and report its errors
+        // against the asset that replaced it.
+        if (previous == ActiveContent.WEB) web.keepAsCover()
     }
 
     /** Ends whatever is playing or staged: the video and its sound, a page and its refresh, an image. */
@@ -430,14 +432,8 @@ internal class PlayerOrchestrator(
     }
 
     private fun cleanup(kind: ActiveContent) {
-        when (kind) {
-            ActiveContent.VIDEO -> video.retire()
-            ActiveContent.IMAGE -> image.clear()
-            ActiveContent.WEB   -> web.clear()
-            ActiveContent.INPUT -> input.clear()
-            ActiveContent.CONTENT -> content.clear()
-            ActiveContent.NONE  -> Unit
-        }
+        // A video keeps its last picture for a moment, for what replaces it to be drawn over.
+        if (kind == ActiveContent.VIDEO) video.retire() else engine(kind)?.clear()
     }
 
     private fun reportMissed(item: PlaybackItem) {
