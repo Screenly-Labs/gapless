@@ -18,9 +18,9 @@ class ContentStateMachineTest {
     fun `staged content is ready once laid out`() {
         val next = item()
         machine.prepare(next)
-        assertFalse(machine.isPrepareComplete)
+        assertFalse(machine.isStagedReady)
         machine.onLaidOut(next.playbackId)
-        assertTrue(machine.isPrepareComplete)
+        assertTrue(machine.isStagedReady)
     }
 
     @Test
@@ -84,6 +84,6 @@ class ContentStateMachineTest {
         machine.prepare(item())
         machine.clear()
         assertTrue(machine.renderState.slots.all { it == null })
-        assertFalse(machine.isPrepareComplete)
+        assertFalse(machine.isStagedReady)
     }
 }

@@ -18,6 +18,8 @@ HOURS=${1:-24}
 INTERVAL=${2:-300}
 SERIAL=${ANDROID_SERIAL:-$(adb devices | awk 'NR>1 && $2=="device"{print $1; exit}')}
 EXTRAS=${SOAK_EXTRAS:-"--ef volume 0"}
+# GAPLESS_DIM=0.97 darkens the screen with a black layer that dark (0 to 1), for a TV in a room people work in.
+[ -n "${GAPLESS_DIM:-}" ] && EXTRAS="$EXTRAS --ef dim $GAPLESS_DIM"
 PLAYLIST=${SOAK_PLAYLIST:-soak}
 PKG=io.screenly.labs.gapless.sample
 HERE=$(cd "$(dirname "$0")" && pwd)

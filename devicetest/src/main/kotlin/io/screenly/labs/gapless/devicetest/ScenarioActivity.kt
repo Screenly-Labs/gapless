@@ -4,10 +4,12 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import io.screenly.labs.gapless.GaplessController
 import io.screenly.labs.gapless.GaplessDecoders
 import io.screenly.labs.gapless.GaplessDiagnostics
@@ -17,8 +19,8 @@ import io.screenly.labs.gapless.GaplessRotation
 import io.screenly.labs.gapless.GaplessVideoConfig
 
 /**
- * Hosts a scenario's [GaplessPlayer]s full screen, stacked in order, with nothing else drawn. They
- * share one [GaplessDecoders].
+ * Hosts a scenario's [GaplessPlayer]s full screen, stacked in order, with nothing else drawn but,
+ * if asked, a black layer over them all. They share one [GaplessDecoders].
  */
 @OptIn(GaplessDiagnosticsApi::class)
 class ScenarioActivity : ComponentActivity() {
@@ -30,11 +32,15 @@ class ScenarioActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    /** Shows a player for each of [players]: a controller and what its player reports to. */
+    /**
+     * Shows a player for each of [players]: a controller and what its player reports to. [dim],
+     * from 0 to 1, is how dark a black layer over them is, to keep a TV in a room from lighting it up.
+     */
     fun show(
         players: List<Pair<GaplessController, GaplessDiagnostics>>,
         decoders: GaplessDecoders,
         rotation: GaplessRotation = GaplessRotation.Deg0,
+        dim: Float = 0f,
     ) {
         setContent {
             Box(Modifier.fillMaxSize()) {
@@ -44,6 +50,7 @@ class ScenarioActivity : ComponentActivity() {
                         rotation = rotation, videoConfig = videoConfig.value, decoders = decoders,
                     )
                 }
+                if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
             }
         }
     }

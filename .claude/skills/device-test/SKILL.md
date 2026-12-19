@@ -80,7 +80,7 @@ A pass means the logs are clean. It doesn't mean the picture is right: a stale f
 ANDROID_SERIAL=<device> samples/soak/soak.sh 8
 ```
 
-Arguments are hours and the seconds between samples (default 24 and 300). `SOAK_PLAYLIST` and `SOAK_EXTRAS` pick the mode, with the same values as the scenarios in `check.sh`. `SOAK_EXTRAS` replaces the default `--ef volume 0`, so repeat it to stay muted. The computer has to stay awake and on the device's network for the whole run; the script keeps a Mac awake.
+Arguments are hours and the seconds between samples (default 24 and 300). `SOAK_PLAYLIST` and `SOAK_EXTRAS` pick the mode, with the same values as the scenarios in `check.sh`. `SOAK_EXTRAS` replaces the default `--ef volume 0`, so repeat it to stay muted. The computer has to stay awake and on the device's network for the whole run; the script keeps a Mac awake. With `GAPLESS_DIM=0.97` set, the soak, the checks, sync and `devicetest/run.py` cover the screen with a black layer that dark, for a TV in a room people work in. Unset it before a recording.
 
 It writes `soak-<date>/summary.md`. In a long run look at:
 

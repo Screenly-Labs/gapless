@@ -23,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import io.screenly.labs.gapless.internal.Engine
 import io.screenly.labs.gapless.internal.Framing
 import io.screenly.labs.gapless.internal.PlaybackItem
 import io.screenly.labs.gapless.internal.placedBox
@@ -53,7 +54,7 @@ internal class ImageStateMachine(
         // Coil caches only images it can share, which leaves out animated ones.
         if (result.image?.shareable == false) NotCached else Unit
     }
-) {
+) : Engine<PlaybackItem.Image> {
     /** What [loadImage] returns for an image the cache didn't keep, so the slot has to decode it itself. */
     internal object NotCached
 
@@ -78,10 +79,10 @@ internal class ImageStateMachine(
         private set
 
     /** A staged image failed to load. */
-    var onError: ((assetId: String, message: String) -> Unit)? = null
+    var onPreloadError: ((assetId: String, message: String) -> Unit)? = null
 
     /** The image on screen failed to display. */
-    var onPlaybackError: ((message: String) -> Unit)? = null
+    var onError: ((message: String) -> Unit)? = null
 
     /** The size images are shown at: the player's size after rotation. */
     private val containerSize = MutableStateFlow(0 to 0)
@@ -112,14 +113,14 @@ internal class ImageStateMachine(
     private var slotDecodes = false
 
     /** True once the staged image has decoded. A failed load never becomes ready. */
-    val isPrepareComplete: Boolean
+    override val isStagedReady: Boolean
         get() = prepareJob?.isActive != true && !prepareFailed &&
             (!slotDecodes || decoded[inactiveSlot] == pendingItem?.playbackId)
 
     private val inactiveSlot: Int
         get() = if (renderState.activeSlot == 0) 1 else 0
 
-    fun prepare(item: PlaybackItem.Image) {
+    override fun prepare(item: PlaybackItem.Image) {
         prepareJob?.cancel()
         pendingItem = item
         prepareFailed = false
@@ -274,7 +275,7 @@ internal class ImageStateMachine(
         val active = if (renderState.activeSlot == 0) renderState.slotA else renderState.slotB
         val pending = pendingItem
         when {
-            active?.playbackId == playbackId -> onPlaybackError?.invoke("Image failed to display: $message")
+            active?.playbackId == playbackId -> onError?.invoke("Image failed to display: $message")
             pending?.playbackId == playbackId && !prepareFailed -> {
                 prepareJob?.cancel()
                 fail(pending, IllegalStateException(message))
@@ -284,10 +285,10 @@ internal class ImageStateMachine(
 
     private fun fail(item: PlaybackItem.Image, error: Throwable) {
         prepareFailed = true
-        onError?.invoke(item.assetId, error.message ?: "Image load failed")
+        onPreloadError?.invoke(item.assetId, error.message ?: "Image load failed")
     }
 
-    fun play(item: PlaybackItem.Image) {
+    override fun play(item: PlaybackItem.Image) {
         prepareJob?.cancel()
         prepareJob = null
         prepareFailed = false
@@ -316,13 +317,13 @@ internal class ImageStateMachine(
             delay(LOAD_TIMEOUT_MS)
             if (awaitingShown == item.playbackId) {
                 awaitingShown = null
-                onPlaybackError?.invoke("Image didn't load in ${LOAD_TIMEOUT_MS / 1000} s")
+                onError?.invoke("Image didn't load in ${LOAD_TIMEOUT_MS / 1000} s")
             }
         }
         if (decoded[target] == item.playbackId) reportShown(item.playbackId)
     }
 
-    fun clear() {
+    override fun clear() {
         awaitingShown = null
         showTimeout?.cancel()
         showTimeout = null

@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import io.screenly.labs.gapless.GaplessVideoConfig
 import io.screenly.labs.gapless.internal.ContentSize
+import io.screenly.labs.gapless.internal.Engine
 import io.screenly.labs.gapless.internal.Framing
 import io.screenly.labs.gapless.internal.PlaybackItem
 import java.util.UUID
@@ -83,7 +84,7 @@ internal class DualVideoStateMachine(
      */
     private val createExoPlayer: (Context, GaplessVideoConfig, () -> Map<String, String>, Looper) -> ExoPlayer =
         { c, cfg, headers, looper -> defaultExoPlayer(c, cfg, headers, looper, diagnostics?.let { it::frameShown }) },
-) {
+) : Engine<PlaybackItem.Video> {
 
     // --- The slots ---
 
@@ -150,29 +151,55 @@ internal class DualVideoStateMachine(
     // Video has left the screen for an image or a page, and its slots are being released.
     private var retired = false
 
-    /** The last clip [onCompletedCallback] was called for, so a repeated end isn't reported twice. */
+    /** The last clip [onCompleted] was called for, so a repeated end isn't reported twice. */
     private var completedId: UUID? = null
 
     private val largeSlots = LargeSlots(largeGuard)
 
-    // With GaplessVideoConfig.reuseDecoder: the clip staged behind the one on screen, in the same
-    // player, and whether it has been played. Played or not, the player plays on into it when the
-    // clip before ends: paused there, it would stop decoding ahead, and the cut would hold the
-    // last frame for a quarter of a second and skip the new clip's first frames.
-    private var queued: PlaybackItem.Video? = null
-    private var queuedPlayed = false
+    /** With [GaplessVideoConfig.reuseDecoder]: the staged clip that is to share the player of the clip on screen. */
+    private sealed interface Reuse {
+        object None : Reuse
 
-    // A queued clip the player moved on to before it was played; its start is reported once it is.
-    private var playedOnto: PlaybackItem.Video? = null
+        /**
+         * Opened in the other slot with its tracks off, to read its formats before deciding
+         * whether it can be queued behind the clip on screen; see onTracksChanged.
+         */
+        class Probing(val item: PlaybackItem.Video, var checks: Int = 0) : Reuse
 
-    // A clip opened in the other slot with its tracks off, to read its formats before deciding
-    // whether it can be queued behind the clip on screen; see onTracksChanged.
-    private var probing: PlaybackItem.Video? = null
-    private var probeChecks = 0
+        /**
+         * Staged behind the clip on screen, in the same player, and whether it has been played.
+         * Played or not, the player plays on into it when the clip before ends: paused there, it
+         * would stop decoding ahead, and the cut would hold the last frame for a quarter of a
+         * second and skip the new clip's first frames.
+         */
+        class Queued(val item: PlaybackItem.Video, var played: Boolean = false) : Reuse
+    }
 
-    // The clip on screen was cut to by a seek on its own player, and waits paused for its first
-    // frame; see onFirstFrame.
-    private var seekHold = false
+    private var reuse: Reuse = Reuse.None
+    private val queued: PlaybackItem.Video? get() = (reuse as? Reuse.Queued)?.item
+    private val probing: PlaybackItem.Video? get() = (reuse as? Reuse.Probing)?.item
+
+    /** How the clip on screen got there, when it was through its own player's list. */
+    private sealed interface Arrival {
+        /** By a cut from the other slot, or one of the two below that is done with. */
+        object Cut : Arrival
+
+        /** The player moved on to it, queued, before it was played; its start is reported once it is. */
+        class PlayedOnto(val item: PlaybackItem.Video) : Arrival
+
+        /** Cut to by a seek on its own player, it waits paused for its first frame; see onFirstFrame. */
+        object SeekHold : Arrival
+    }
+
+    private var arrival: Arrival = Arrival.Cut
+    private val playedOnto: PlaybackItem.Video? get() = (arrival as? Arrival.PlayedOnto)?.item
+    private val seekHold: Boolean get() = arrival === Arrival.SeekHold
+
+    /** The clip on screen is going: so is what was queued behind it, and how it arrived. */
+    private fun forgetReuse() {
+        if (reuse is Reuse.Queued) reuse = Reuse.None
+        arrival = Arrival.Cut
+    }
 
     private val slots = object : VideoSlots {
         override val released get() = this@DualVideoStateMachine.released
@@ -208,7 +235,7 @@ internal class DualVideoStateMachine(
         handler,
         afterFramesShown = { slot, then -> surfaces.afterFramesShown(slot, FRAMES_BEFORE_START_REPORT, then) },
     ) { playbackId, startedAt ->
-        onStartedCallback?.invoke(playbackId, startedAt)
+        onStarted?.invoke(playbackId, startedAt)
     }
 
     private val leases = DecoderLeases(
@@ -298,23 +325,23 @@ internal class DualVideoStateMachine(
     )
         private set
 
-    var onErrorCallback: ((String) -> Unit)? = null
-    var onPreloadErrorCallback: ((assetId: String, message: String) -> Unit)? = null
+    var onError: ((String) -> Unit)? = null
+    var onPreloadError: ((assetId: String, message: String) -> Unit)? = null
 
     /**
      * The clip passed to [play] has started moving on screen. startedAt is the wall-clock time its
      * position was zero. With audio on this can be a few hundred milliseconds after [play], while
      * the audio output starts.
      */
-    var onStartedCallback: ((playbackId: UUID, startedAt: Long) -> Unit)? = null
+    var onStarted: ((playbackId: UUID, startedAt: Long) -> Unit)? = null
 
     /** The clip on screen reached its end. Reported once per play. */
-    var onCompletedCallback: ((playbackId: UUID) -> Unit)? = null
+    var onCompleted: ((playbackId: UUID) -> Unit)? = null
 
     /** A clip is being retried after a fault; see [GaplessEvent.Recovered]. */
-    var onRecoveredCallback: ((playbackId: UUID, cause: GaplessEvent.Recovered.Cause, attempt: Int, otherDecoderOpen: Boolean, message: String) -> Unit)? = null
+    var onRecovered: ((playbackId: UUID, cause: GaplessEvent.Recovered.Cause, attempt: Int, otherDecoderOpen: Boolean, message: String) -> Unit)? = null
 
-    val isNextReady: Boolean
+    override val isStagedReady: Boolean
         get() = queued != null || playedOnto != null || state[inactiveSlot].ready
 
     /**
@@ -348,11 +375,11 @@ internal class DualVideoStateMachine(
         watchdog.timeoutMs = config.stallTimeoutMs
     }
 
-    fun prepare(item: PlaybackItem.Video) {
+    override fun prepare(item: PlaybackItem.Video) {
         if (queued?.playbackId == item.playbackId && canQueue(item)) return
         if (probing?.playbackId == item.playbackId && isProbing(item)) return
         unqueue()
-        probing = null
+        reuse = Reuse.None
         if (canQueue(item)) {
             // Its formats decide; the other slot reads them without opening a decoder.
             load(inactiveSlot, item, probe = true)
@@ -367,7 +394,7 @@ internal class DualVideoStateMachine(
      * the other slot.
      */
     private fun canQueue(item: PlaybackItem.Video): Boolean {
-        if (!config.reuseDecoder || retired || pendingFlip != -1 || queuedPlayed) return false
+        if (!config.reuseDecoder || retired || pendingFlip != -1 || (reuse as? Reuse.Queued)?.played == true) return false
         val slot = currentSlot
         if (state[slot].soundOnly) return false
         val playing = state[slot].item ?: return false
@@ -398,7 +425,7 @@ internal class DualVideoStateMachine(
         val other = inactiveSlot
         if (state[other].item != null && !state[other].holding) clearSlot(other, keepFrame = true)
         players[currentSlot].addMediaItem(buildMediaItem(item))
-        queued = item
+        reuse = Reuse.Queued(item)
     }
 
     /**
@@ -407,7 +434,8 @@ internal class DualVideoStateMachine(
      * while the tracks don't tell yet.
      */
     private fun decideProbe(slot: Int, tracks: Tracks): Boolean {
-        val item = probing ?: return false
+        val probe = reuse as? Reuse.Probing ?: return false
+        val item = probe.item
         if (slot != inactiveSlot || !isProbing(item)) return false
         val p = players[currentSlot]
         val shares = sharesDecoders(p.videoFormat, p.audioFormat, tracks, muted = item.volume <= 0f)
@@ -415,16 +443,16 @@ internal class DualVideoStateMachine(
             // The clip on screen has no formats right now, during a retry of its own say, and the
             // probe's tracks won't be listed again: look again shortly, and after a few seconds
             // stage the clip on its own decoder rather than leave it waiting.
-            if (probeChecks++ < MAX_PROBE_CHECKS) {
-                handler.postDelayed({ if (probing === item) decideProbe(slot, players[slot].currentTracks) }, PROBE_RECHECK_MS)
+            if (probe.checks++ < MAX_PROBE_CHECKS) {
+                handler.postDelayed({ if (reuse === probe) decideProbe(slot, players[slot].currentTracks) }, PROBE_RECHECK_MS)
                 return false
             }
             Log.i(VIDEO_TAG, "Slot $slot (${item.assetId}): the clip on screen shows no formats; staged on its own decoder")
-            probing = null
+            reuse = Reuse.None
             load(slot, item)
             return true
         }
-        probing = null
+        reuse = Reuse.None
         if (shares && canQueue(item)) {
             queue(item)
         } else {
@@ -437,8 +465,7 @@ internal class DualVideoStateMachine(
     /** Takes the queued clip, if any, out of the player of the clip on screen. */
     private fun unqueue() {
         val item = queued ?: return
-        queued = null
-        queuedPlayed = false
+        reuse = Reuse.None
         val p = players[currentSlot]
         val index = indexOf(p, item)
         if (index >= 0 && index != p.currentMediaItemIndex) p.removeMediaItem(index)
@@ -482,8 +509,7 @@ internal class DualVideoStateMachine(
         // size first; see onTracksChanged.
         val heldBack = behindAnother && largeSlots.mustWait(slot)
         if (probe) {
-            probing = item
-            probeChecks = 0
+            reuse = Reuse.Probing(item)
             state[slot].hardCutReason = "played before its formats were read"
             state[slot].deferred = true
             openAhead(slot)
@@ -510,12 +536,7 @@ internal class DualVideoStateMachine(
 
     /** Forgets everything about the clip [slot] held, for [item] to be loaded there. */
     private fun resetSlot(slot: Int, item: PlaybackItem.Video) {
-        if (slot == currentSlot) {
-            queued = null
-            queuedPlayed = false
-            playedOnto = null
-            seekHold = false
-        }
+        if (slot == currentSlot) forgetReuse()
         state[slot].generation++
         retries.reset(slot)
         state[slot].item = item
@@ -636,26 +657,25 @@ internal class DualVideoStateMachine(
 
     // --- Cutting to a clip ---
 
-    fun play(item: PlaybackItem.Video) {
+    override fun play(item: PlaybackItem.Video) {
         if (playedOnto?.playbackId == item.playbackId && !retired) {
             diagnostics?.cut(item.playbackId, VideoProbe.Cut.Queued)
-            playedOnto = null
+            arrival = Arrival.Cut
             if (players[currentSlot].playbackState == Player.STATE_ENDED) {
                 // The player moved on to this clip and played it to its end before the cut was
                 // asked for. No frame is coming to report its start, and the Completed it sent went
                 // to a controller that didn't play it yet: both are reported now, so the host
                 // moves on instead of waiting on a frozen last frame.
-                onStartedCallback?.invoke(item.playbackId, System.currentTimeMillis())
-                onCompletedCallback?.invoke(item.playbackId)
+                onStarted?.invoke(item.playbackId, System.currentTimeMillis())
+                onCompleted?.invoke(item.playbackId)
                 return
             }
             expectQueuedStart(currentSlot, item)
             return
         }
-        playedOnto = null
-        seekHold = false
+        arrival = Arrival.Cut
         // Played before its formats were read: it is opened at the cut, as a parked clip is.
-        probing = null
+        if (reuse is Reuse.Probing) reuse = Reuse.None
         if (queued?.playbackId == item.playbackId && !retired) {
             playQueued()
             return
@@ -722,7 +742,7 @@ internal class DualVideoStateMachine(
      */
     private fun endedBeforeItsCut(slot: Int, item: PlaybackItem.Video) {
         starts.forget(slot)
-        onStartedCallback?.invoke(item.playbackId, System.currentTimeMillis())
+        onStarted?.invoke(item.playbackId, System.currentTimeMillis())
         val generation = state[slot].generation
         handler.post { if (!released && state[slot].generation == generation) onPlaybackEnded(slot) }
     }
@@ -757,7 +777,7 @@ internal class DualVideoStateMachine(
     private fun playQueued() {
         val slot = currentSlot
         val p = players[slot]
-        queuedPlayed = true
+        (reuse as? Reuse.Queued)?.played = true
         val remaining = if (p.duration == C.TIME_UNSET) Long.MAX_VALUE else p.duration - p.currentPosition
         queued?.let { diagnostics?.cut(it.playbackId, if (remaining <= QUEUE_WAIT_MS) VideoProbe.Cut.Queued else VideoProbe.Cut.Seek) }
         if (remaining <= QUEUE_WAIT_MS) {
@@ -767,7 +787,7 @@ internal class DualVideoStateMachine(
         // The seek flushes the decoder, which starts on the new clip from its first keyframe.
         // Playing, its clock would run meanwhile and its first frames be skipped: it waits paused
         // on its first frame, as a hard cut's clip does.
-        seekHold = true
+        arrival = Arrival.SeekHold
         p.playWhenReady = false
         state[slot].lastFrameAt.set(0L)
         state[slot].decoderOpenedAt = SystemClock.elapsedRealtime()
@@ -787,11 +807,11 @@ internal class DualVideoStateMachine(
 
     /** [slot]'s player moved on to another clip in its list: the queued one, if it's that. */
     private fun onMediaItemTransition(slot: Int, mediaItem: MediaItem?, reason: Int) {
-        val item = queued ?: return
+        val next = reuse as? Reuse.Queued ?: return
+        val item = next.item
         if (slot != currentSlot || mediaItem?.mediaId != item.playbackId.toString()) return
-        val played = queuedPlayed
-        queued = null
-        queuedPlayed = false
+        val played = next.played
+        reuse = Reuse.None
         // The clip before reached its end, unless it was cut short.
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) onPlaybackEnded(slot)
         reportCounts(slot)
@@ -811,7 +831,7 @@ internal class DualVideoStateMachine(
         watchdog.reset()
         watchdog.start()
         // Not played yet: the host is told it started once it is, dated from when it did.
-        if (played) expectQueuedStart(slot, item) else playedOnto = item
+        if (played) expectQueuedStart(slot, item) else arrival = Arrival.PlayedOnto(item)
     }
 
     /**
@@ -936,7 +956,7 @@ internal class DualVideoStateMachine(
         // change of state follows to start the watch for its first moving frame.
         if (players[slot].playbackState == Player.STATE_READY) starts.onReady(slot)
         if (seekHold && slot == currentSlot) {
-            seekHold = false
+            arrival = Arrival.Cut
             val generation = state[slot].generation
             surfaces.afterShown(slot) {
                 if (!released && state[slot].generation == generation && slot == currentSlot) {
@@ -994,7 +1014,7 @@ internal class DualVideoStateMachine(
             return
         }
         completedId = item.playbackId
-        onCompletedCallback?.invoke(item.playbackId)
+        onCompleted?.invoke(item.playbackId)
     }
 
     /** A stream with no end of its own, such as a camera: its media never reaches an end on purpose. */
@@ -1041,12 +1061,7 @@ internal class DualVideoStateMachine(
      */
     private fun clearSlot(slot: Int, keepFrame: Boolean) {
         reportCounts(slot)
-        if (slot == currentSlot) {
-            queued = null
-            queuedPlayed = false
-            playedOnto = null
-            seekHold = false
-        }
+        if (slot == currentSlot) forgetReuse()
         state[slot].generation++
         state[slot].item = null
         state[slot].holding = false
@@ -1124,17 +1139,14 @@ internal class DualVideoStateMachine(
             return
         }
         retired = true
-        queued = null
-        queuedPlayed = false
-        playedOnto = null
-        probing = null
-        seekHold = false
+        reuse = Reuse.None
+        arrival = Arrival.Cut
         forgetCut()
         releaseSlot(0)
         releaseSlot(1)
     }
 
-    fun clear() {
+    override fun clear() {
         retired = false
         timeline.stop()
         clearSlot(0, keepFrame = false)
@@ -1188,7 +1200,7 @@ internal class DualVideoStateMachine(
             // A probe that fails is never retried, since its slot is deferred, and would stay
             // staged with no Ready and no error. Staged on its own decoder instead, it gets the
             // usual retries, and an error if they run out.
-            probing = null
+            reuse = Reuse.None
             load(slot, item)
             return
         }
@@ -1284,17 +1296,18 @@ internal class DualVideoStateMachine(
      * from where it stopped.
      */
     private fun onQueuedFailed(slot: Int, code: String, message: String) {
-        val item = queued ?: return
-        val played = queuedPlayed
+        val failed = reuse as? Reuse.Queued ?: return
+        val item = failed.item
+        val played = failed.played
         Log.w(VIDEO_TAG, "Slot $slot (${item.assetId}, queued): $code: $message")
         unqueue()
         val p = players[slot]
         if (played) {
             watchdog.stop()
-            onErrorCallback?.invoke(message)
+            onError?.invoke(message)
         } else {
             p.prepare()
-            onPreloadErrorCallback?.invoke(item.assetId, message)
+            onPreloadError?.invoke(item.assetId, message)
         }
     }
 
@@ -1331,7 +1344,7 @@ internal class DualVideoStateMachine(
 
     private fun recovered(slot: Int, cause: GaplessEvent.Recovered.Cause, otherOpen: Boolean, message: String) {
         val item = state[slot].item ?: return
-        onRecoveredCallback?.invoke(item.playbackId, cause, retries.used(slot), otherOpen, message)
+        onRecovered?.invoke(item.playbackId, cause, retries.used(slot), otherOpen, message)
     }
 
     private fun onStall(slot: Int, message: String) {
@@ -1374,7 +1387,7 @@ internal class DualVideoStateMachine(
         // Probed to see whether it could share the decoders of the clip on screen: it can't, so it
         // is loaded in its slot as usual, and comes back here once its tracks are listed again.
         if (probing?.playbackId == item.playbackId) {
-            probing = null
+            reuse = Reuse.None
             load(slot, item)
             return
         }
@@ -1431,10 +1444,7 @@ internal class DualVideoStateMachine(
         }
         // Last attempt: a codec or renderer can be left in a state only a new player clears. The
         // new player gets the one clip; a clip queued behind it takes the usual way when played.
-        if (slot == currentSlot) {
-            queued = null
-            queuedPlayed = false
-        }
+        if (slot == currentSlot && reuse is Reuse.Queued) reuse = Reuse.None
         val old = players[slot]
         val position = old.currentPosition
         val playWhenReady = old.playWhenReady
@@ -1503,9 +1513,9 @@ internal class DualVideoStateMachine(
         }
         if (isCurrent) {
             watchdog.stop()
-            onErrorCallback?.invoke(message)
+            onError?.invoke(message)
         } else {
-            onPreloadErrorCallback?.invoke(item.assetId, message)
+            onPreloadError?.invoke(item.assetId, message)
         }
     }
 

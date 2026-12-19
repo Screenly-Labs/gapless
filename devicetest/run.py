@@ -124,6 +124,8 @@ def run_scenarios(args):
             cmd += ["-e", "annotation", f"{PACKAGE}.Quick"]
     if args.risky:
         cmd += ["-e", "risky", "true"]
+    if args.dim:
+        cmd += ["-e", "dim", str(args.dim)]
     cmd.append(RUNNER)
     statuses = {}
     messages = {}
@@ -292,6 +294,8 @@ def report(device, results, statuses, messages, baseline, baseline_path, changes
             notes.append(f"- {name}: the display changed mode while playing, to {', '.join(r['display_mode_changes'])}. A blank screen then is the display's.")
         if r.get("known_issue") and r.get("failures"):
             notes.append(f"- {name}: fails as expected from bug #{r['known_issue']}.")
+        for limit in r.get("limits", []):
+            notes.append(f"- {name}: more than the device manages: {limit}.")
     if notes:
         lines.append("## Notes")
         lines.append("")
@@ -404,6 +408,8 @@ def main():
     parser.add_argument("--quick", action="store_true", help="run the quick scenarios only")
     parser.add_argument("--only", help="comma-separated scenario names")
     parser.add_argument("--risky", action="store_true", help="also run the scenarios that can leave the decoders broken until a reboot; best with --only")
+    parser.add_argument("--dim", type=float, default=float(os.environ.get("GAPLESS_DIM") or 0),
+                        help="cover the screen with a black layer this dark, from 0 to 1 (default $GAPLESS_DIM, or 0), for a TV in a room people work in")
     parser.add_argument("--skip-build", action="store_true", help="install the APKs already built")
     parser.add_argument("--save-baseline", action="store_true", help="keep this run's passing scenarios as the device's baseline")
     parser.add_argument("--baselines", default=os.environ.get("GAPLESS_BASELINES", os.path.join(ROOT, "devicetest/baselines")),
@@ -483,6 +489,7 @@ def merge_rounds(rounds):
         merged["spread"] = spread
         merged["rounds"] = len(runs)
         merged["failures"] = sorted({f for r in runs for f in r.get("failures", [])})
+        merged["limits"] = sorted({f for r in runs for f in r.get("limits", [])})
         merged["cuts"] = [c for r in runs for c in r["cuts"]]
         results[name] = merged
     return statuses, messages, results

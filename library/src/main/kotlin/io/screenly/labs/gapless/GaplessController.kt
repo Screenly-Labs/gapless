@@ -3,14 +3,12 @@ package io.screenly.labs.gapless
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import io.screenly.labs.gapless.internal.ContentSize
-import io.screenly.labs.gapless.internal.Framing
 import io.screenly.labs.gapless.internal.PlaybackItem
 import io.screenly.labs.gapless.internal.PlayerLink
 import io.screenly.labs.gapless.internal.SafeClock
-import io.screenly.labs.gapless.internal.isVideoMimeType
-import io.screenly.labs.gapless.internal.requireValidHeaders
 import io.screenly.labs.gapless.internal.sameAs
+import io.screenly.labs.gapless.internal.toPlaybackItem
+import io.screenly.labs.gapless.internal.validateAsset
 import io.screenly.labs.gapless.internal.PlayerCommand
 import io.screenly.labs.gapless.internal.VideoTimeline
 import kotlinx.coroutines.CancellationException
@@ -170,12 +168,16 @@ public class GaplessController(
 
     // What was playing when the player was released, to be started again when a new one comes.
     // Set by Detached; dropped by any command of the host's, which says what to play instead.
-    private var resumeAsset: GaplessAsset? = null
-    private var resumeNext: GaplessAsset? = null
+    private var resume: Resume? = null
 
-    // Where in resumeAsset, a video, to start again, and the timeline it kept; see handleDetached.
-    private var resumePositionMs: Long? = null
-    private var resumeTimeline: VideoTimeline? = null
+    private data class Resume(
+        val asset: GaplessAsset,
+        /** What was staged behind it, staged again once it plays. */
+        val next: GaplessAsset?,
+        /** Where in [asset], a video, to start again, and the timeline it kept; see handleDetached. */
+        val positionMs: Long?,
+        val timeline: VideoTimeline?,
+    )
 
     // What the player last reported on screen, which is what Ended refers to. The current item
     // may not be on screen yet: it waits in pendingShow until the player reports it.
@@ -439,16 +441,16 @@ public class GaplessController(
             is Intent.Play, is Intent.Stop, is Intent.Close -> {
                 heldPlay?.cancel()
                 heldPlay = null
-                resumeAsset = null
-                resumeNext = null
-                resumePositionMs = null
-                resumeTimeline = null
+                resume = null
             }
             else -> Unit
         }
         when (intent) {
             // With no player, what to resume is waiting for the next one: this goes after it.
-            is Intent.PrepareNext -> if (resumeAsset != null) resumeNext = intent.asset else stagePrepare(intent.asset, announceReady = true)
+            is Intent.PrepareNext -> {
+                val waiting = resume
+                if (waiting != null) resume = waiting.copy(next = intent.asset) else stagePrepare(intent.asset, announceReady = true)
+            }
             is Intent.Play -> {
                 val startAt = intent.startAtMs
                 if (startAt != null && startAt > nowMs()) {
@@ -516,7 +518,7 @@ public class GaplessController(
             return
         }
         stopReadyWatch()
-        val item = toPlaybackItem(asset).also { it.preparedAt = System.currentTimeMillis() }
+        val item = toPlaybackItem(asset, clock).also { it.preparedAt = System.currentTimeMillis() }
         staged = Entry(asset, item)
 
         sendCommand(PlayerCommand.Prepare(item))
@@ -573,7 +575,7 @@ public class GaplessController(
 
         // Not staged yet: prepare it now and wait until it can render before swapping, so we never
         // cut to a black or unbuffered surface.
-        val item = toPlaybackItem(asset).also { it.preparedAt = System.currentTimeMillis(); it.cutId = cutId }
+        val item = toPlaybackItem(asset, clock).also { it.preparedAt = System.currentTimeMillis(); it.cutId = cutId }
         item.anchor(startAtMs)
         if (item is PlaybackItem.Video) {
             if (resumeAt != null) item.startPositionMs = resumeAt
@@ -671,24 +673,15 @@ public class GaplessController(
         // The video on screen goes on where it was, on the timeline it kept if it had one.
         val onScreen = (current?.item as? PlaybackItem.Video)?.takeIf { !waiting && it.playbackId == videoAt?.first }
         handleStop()
-        resumeAsset = target
-        resumeNext = next
-        resumePositionMs = onScreen?.let { videoAt?.second }
-        resumeTimeline = onScreen?.timeline
+        resume = target?.let { Resume(it, next, onScreen?.let { videoAt?.second }, onScreen?.timeline) }
     }
 
     private fun handleAttached() {
-        val asset = resumeAsset ?: return
-        val next = resumeNext
-        val position = resumePositionMs
-        val timeline = resumeTimeline
-        resumeAsset = null
-        resumeNext = null
-        resumePositionMs = null
-        resumeTimeline = null
+        val resumed = resume ?: return
+        resume = null
         // Cut to as soon as it can show, as an unstaged play() is: the screen is blank until then.
-        handlePlay(asset, startAtMs = null, cutId = null, resumeAt = position, timeline = timeline)
-        if (next != null) stagePrepare(next) // held until the cut
+        handlePlay(resumed.asset, startAtMs = null, cutId = null, resumeAt = resumed.positionMs, timeline = resumed.timeline)
+        resumed.next?.let { stagePrepare(it) } // held until the cut
     }
 
     /**
@@ -770,170 +763,11 @@ public class GaplessController(
         if (this is PlaybackItem.Video && !hasAssetTimeline) timeline = startAtMs?.let { VideoTimeline(clock, it) }
     }
 
-    /**
-     * Gives a video item [asset]'s own timeline, if it has one, and starts it where that timeline
-     * will be once the clip is ready to show: a screen that joins late starts mid-clip.
-     */
-    private fun PlaybackItem.Video.followTimelineOf(asset: GaplessAsset.Video) {
-        val own = asset.timeline ?: return
-        timeline = VideoTimeline(clock, own.startAtMs, own.loop)
-        hasAssetTimeline = true
-        val position = timeline!!.expectedPositionAt(nowMs() + JOIN_AHEAD_MS, asset.durationMs ?: 0L)
-        if (position > 0) startPositionMs = position
-    }
-
     /** The staged asset with [assetId], or else the current one: what a report by id is about. */
     private fun entryForId(assetId: String): Entry? =
         staged?.takeIf { it.asset.id == assetId } ?: current?.takeIf { it.asset.id == assetId }
 
-    private fun validateAsset(asset: GaplessAsset) {
-        val id = asset.id
-        require(id.isNotBlank()) { "Asset of type ${asset::class.simpleName} has a blank id" }
-        fun requireAddress(uri: String, headers: Map<String, String>) {
-            require(uri.isNotBlank()) { "Asset \"$id\" has a blank uri" }
-            requireValidHeaders("Asset \"$id\"", headers)
-        }
-        when (asset) {
-            is GaplessAsset.Video -> {
-                requireAddress(asset.uri, asset.requestHeaders)
-                asset.mimeType?.let { mimeType ->
-                    require(isVideoMimeType(mimeType)) {
-                        "Video \"$id\" has mimeType \"$mimeType\", which isn't a video or stream type"
-                    }
-                }
-                require(asset.volume in 0f..1f) { "Video \"$id\" volume ${asset.volume} is outside 0.0..1.0" }
-                asset.durationMs?.let {
-                    require(it in 1..MAX_TIME_MS) { "Video \"$id\" durationMs must be between 1 and $MAX_TIME_MS, was $it" }
-                }
-                asset.startPositionMs?.let {
-                    require(it <= MAX_TIME_MS) { "Video \"$id\" startPositionMs must be at most $MAX_TIME_MS, was $it" }
-                }
-            }
-            is GaplessAsset.Image -> {
-                requireAddress(asset.uri, asset.requestHeaders)
-                asset.animationLoops?.let { require(it > 0) { "Image \"$id\" animationLoops must be positive" } }
-            }
-            is GaplessAsset.Content -> Unit
-            is GaplessAsset.Input -> {
-                require(asset.inputId.isNotBlank()) { "Input \"$id\" has a blank inputId" }
-                require(asset.volume in 0f..1f) { "Input \"$id\" volume ${asset.volume} is outside 0.0..1.0" }
-            }
-            is GaplessAsset.Web -> {
-                requireAddress(asset.uri, asset.requestHeaders)
-                asset.refreshIntervalMs?.let {
-                    require(it >= MIN_REFRESH_INTERVAL_MS) {
-                        "Web page \"$id\" refreshIntervalMs must be at least $MIN_REFRESH_INTERVAL_MS, was $it"
-                    }
-                }
-                asset.javaScriptOrigins?.let { origins ->
-                    require(origins.isNotEmpty() && origins.none { it.isBlank() }) {
-                        "Web page \"$id\" javaScriptOrigins must name at least one origin, or be null"
-                    }
-                    origins.firstOrNull { !isScriptOrigin(it) }?.let {
-                        throw IllegalArgumentException(
-                            "Web page \"$id\" javaScriptOrigins has \"$it\", which isn't an origin such as " +
-                                "https://example.com or https://*.example.com (scheme and host, no path), or *"
-                        )
-                    }
-                }
-                if (asset.javaScript != null && asset.javaScriptOrigins == null) {
-                    require(defaultScriptOrigins(asset.uri) != null) {
-                        "Web page \"$id\" has a script, but its own origin can't be read from \"${asset.uri}\"; " +
-                            "give javaScriptOrigins"
-                    }
-                }
-            }
-        }
-    }
-
-    private fun toPlaybackItem(asset: GaplessAsset): PlaybackItem {
-        val fit = when (asset) {
-            is GaplessAsset.Video -> asset.fit
-            is GaplessAsset.Image -> asset.fit
-            is GaplessAsset.Web -> asset.fit
-            is GaplessAsset.Input -> asset.fit
-            is GaplessAsset.Content -> GaplessFit.Contain
-        }
-        val framing = Framing(fit, asset.backgroundColor, asset.placement)
-        val item = when (asset) {
-            is GaplessAsset.Video -> PlaybackItem.Video(
-                uri = asset.uri,
-                mimeType = asset.mimeType,
-                sizeHint = ContentSize.of(asset.width, asset.height),
-                volume = asset.volume,
-                durationMs = asset.durationMs,
-                framing = framing,
-                requestHeaders = asset.requestHeaders,
-                rtspOverTcp = asset.rtspTransport == GaplessRtspTransport.Tcp,
-            ).also { item ->
-                asset.startPositionMs?.takeIf { it > 0 }?.let { item.startPositionMs = it }
-                item.followTimelineOf(asset)
-            }
-            is GaplessAsset.Image -> PlaybackItem.Image(
-                model = asset.uri,
-                framing = framing,
-                animationLoops = asset.animationLoops,
-                requestHeaders = asset.requestHeaders,
-            )
-            is GaplessAsset.Web -> PlaybackItem.Web(
-                url = asset.uri,
-                refreshIntervalMs = asset.refreshIntervalMs ?: 0L,
-                javaScript = asset.javaScript?.takeIf { it.isNotBlank() },
-                javaScriptOrigins = asset.javaScriptOrigins ?: defaultScriptOrigins(asset.uri) ?: emptySet(),
-                waitForReady = asset.waitForPageReady,
-                muted = asset.muted,
-                viewport = ContentSize.of(asset.viewportWidth, asset.viewportHeight),
-                framing = framing,
-                requestHeaders = asset.requestHeaders,
-            )
-            is GaplessAsset.Content -> PlaybackItem.Content(content = asset.content, framing = framing)
-            is GaplessAsset.Input -> PlaybackItem.Input(
-                inputId = asset.inputId,
-                volume = asset.volume,
-                framing = framing,
-            )
-        }
-        item.assetId = asset.id
-        return item
-    }
-
-    /**
-     * The page's own origin for http and https pages, every origin for anything else, and null for
-     * an http or https address whose host can't be read: never wider than the page's own.
-     */
-    private fun defaultScriptOrigins(uri: String): Set<String>? {
-        val scheme = uri.substringBefore(':', "").lowercase()
-        if (scheme != "http" && scheme != "https") return setOf("*")
-        // Read by hand: java.net.URI gives up on a space, braces or an underscore in the host.
-        val authority = HTTP_AUTHORITY.find(uri.trim())?.groupValues?.get(1) ?: return null
-        val hostPort = authority.substringAfterLast('@')
-        val host = if (hostPort.startsWith("[")) hostPort.substringBefore(']') + "]" else hostPort.substringBefore(':')
-        if (host.isEmpty() || host == "[]") return null
-        val port = hostPort.removePrefix(host).removePrefix(":").takeIf { it.isNotEmpty() }
-        if (port != null && port.any { !it.isDigit() }) return null
-        val defaultPort = if (scheme == "http") "80" else "443"
-        return setOf("$scheme://${host.lowercase()}" + if (port == null || port == defaultPort) "" else ":$port")
-    }
-
     private companion object {
-        /** About 31 years: above it Media3's conversion to microseconds overflows. */
-        const val MAX_TIME_MS = 1_000_000_000_000L
-
-        /** A refresh needs time to load and paint before the next one replaces it. */
-        const val MIN_REFRESH_INTERVAL_MS = 1_000L
-
-        val HTTP_AUTHORITY = Regex("^[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*)")
-        val SCRIPT_ORIGIN = Regex("^[A-Za-z][A-Za-z0-9+.-]*://(\\*\\.)?[^/?#:*\\s]+(:[0-9]{1,5})?$")
-
-        /** An origin rule WebView accepts: `*`, or a scheme and host with no path. */
-        fun isScriptOrigin(origin: String): Boolean = origin == "*" || SCRIPT_ORIGIN.matches(origin)
-
-        /**
-         * A video joining its timeline late is prepared where the timeline will be this long from
-         * now, about what preparing and cutting to it takes; the timeline closes what's left.
-         */
-        const val JOIN_AHEAD_MS = 300L
-
         const val READY_POLL_MS = 16L // a frame at 60 Hz: the cut follows readiness by at most that
         // Ready needs no frame precision, and a staged clip a hard cut defers isn't ready until its
         // cut, so this may run for a whole clip: keep the main-thread checks few.

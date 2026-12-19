@@ -85,10 +85,10 @@ class DualVideoStateMachineTest {
         engine = DualVideoStateMachine(ApplicationProvider.getApplicationContext(), config, budget, surfaceView, largeGuard) { _, _, headers, _ ->
             FakePlayer().also { it.requestHeaders = headers; fakes += it }.mock
         }
-        engine.onErrorCallback = { errors += it }
-        engine.onPreloadErrorCallback = { assetId, _ -> preloadErrors += assetId }
-        engine.onStartedCallback = { id, startedAt -> starts += id to startedAt }
-        engine.onCompletedCallback = { id -> completions += id }
+        engine.onError = { errors += it }
+        engine.onPreloadError = { assetId, _ -> preloadErrors += assetId }
+        engine.onStarted = { id, startedAt -> starts += id to startedAt }
+        engine.onCompleted = { id -> completions += id }
     }
 
     @After
@@ -259,7 +259,7 @@ class DualVideoStateMachineTest {
         val pb = playerOf(b)
         pb.tracks(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_MPEG).build())
         pb.ready()
-        assertTrue("ready with no frame to draw", engine.isNextReady)
+        assertTrue("ready with no frame to draw", engine.isStagedReady)
 
         engine.play(b)
         idle(50)
@@ -410,7 +410,7 @@ class DualVideoStateMachineTest {
         engine.prepare(b)
         val pb = playerOf(b)
         assertEquals("the next clip opens no decoder", 0, pb.preparesSinceMedia)
-        assertTrue("it reports ready so the cut isn't held up", engine.isNextReady)
+        assertTrue("it reports ready so the cut isn't held up", engine.isStagedReady)
         assertEquals(1, budget.inUse)
         assertEquals("its source is opened ahead of the cut", 1, pb.opensAhead)
         assertTrue("with no track to decode", pb.videoOff && pb.audioOff)
@@ -444,7 +444,7 @@ class DualVideoStateMachineTest {
         right.prepare(x)
 
         assertEquals("the staged clip lets go of its decoder", stops + 1, pb.stops)
-        assertTrue("and is cut to hard instead", engine.isNextReady)
+        assertTrue("and is cut to hard instead", engine.isStagedReady)
         assertEquals("the second player's clip opens its decoder", 1, playerOf(x).preparesSinceMedia)
         assertEquals(2, budget.inUse)
 
@@ -591,7 +591,7 @@ class DualVideoStateMachineTest {
         val pb = playerOf(b)
 
         pb.error(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED)
-        assertTrue("the parked clip reports ready so the cut isn't held up", engine.isNextReady)
+        assertTrue("the parked clip reports ready so the cut isn't held up", engine.isStagedReady)
         assertTrue(errors.isEmpty() && preloadErrors.isEmpty())
 
         val preparesB = pb.prepares
@@ -634,7 +634,7 @@ class DualVideoStateMachineTest {
         val c = video("c")
         engine.prepare(c)
         assertEquals(1, playerOf(c).preparesSinceMedia)
-        assertFalse(engine.isNextReady)
+        assertFalse(engine.isStagedReady)
     }
 
     @Test
@@ -650,7 +650,7 @@ class DualVideoStateMachineTest {
         val c = video("c")
         engine.prepare(c)
         assertEquals("the next clip is staged on a second decoder again", 1, playerOf(c).preparesSinceMedia)
-        assertFalse(engine.isNextReady)
+        assertFalse(engine.isStagedReady)
     }
 
     @Test
@@ -665,7 +665,7 @@ class DualVideoStateMachineTest {
         engine.prepare(b)
         val pb = playerOf(b)
         assertEquals("the next clip is parked", 0, pb.preparesSinceMedia)
-        assertTrue("the parked clip reports ready so the cut isn't held up", engine.isNextReady)
+        assertTrue("the parked clip reports ready so the cut isn't held up", engine.isStagedReady)
 
         val shown = engine.renderState.activeSlot
         engine.play(b)
@@ -719,7 +719,7 @@ class DualVideoStateMachineTest {
         engine.prepare(b)
         assertEquals("only its source is opened", 1, playerOf(b).opensAhead)
         assertEquals(0, playerOf(b).prepares)
-        assertTrue("its cut is not held up", engine.isNextReady)
+        assertTrue("its cut is not held up", engine.isStagedReady)
 
         val c = video("c", size = fullHd)
         engine.prepare(c)
@@ -748,7 +748,7 @@ class DualVideoStateMachineTest {
 
         pb.videoTrack(1920, 1080)
         assertFalse("its video is turned on, which opens the decoder", pb.videoOff)
-        assertFalse("ready again once it draws", engine.isNextReady)
+        assertFalse("ready again once it draws", engine.isStagedReady)
     }
 
     @Test
@@ -761,7 +761,42 @@ class DualVideoStateMachineTest {
 
         pb.videoTrack(3840, 2160)
         assertTrue(pb.videoOff)
-        assertTrue(engine.isNextReady)
+        assertTrue(engine.isStagedReady)
+    }
+
+    @Test
+    fun `clips of unknown size that are all above 1080p cut hard, each taking the decoder of the one before`() {
+        val guard = LargeVideoGuard(1)
+        start(largeGuard = guard)
+        val a = video("a")
+        playFirst(a)
+        val pa = playerOf(a)
+        pa.videoTrack(3840, 2160)
+
+        val b = video("b")
+        engine.prepare(b)
+        val pb = playerOf(b)
+        assertEquals("opened without a decoder to read its size", 0, pb.preparesSinceMedia)
+        pb.videoTrack(3840, 2160)
+        assertTrue("parked once it is known to be large", pb.videoOff)
+        assertTrue("its cut is not held up", engine.isStagedReady)
+
+        val shown = engine.renderState.activeSlot
+        engine.play(b)
+        assertNull("the outgoing clip gives up its decoder", pa.uri)
+        assertFalse("its video is turned on for the cut", pb.videoOff)
+        pb.firstFrame()
+        assertEquals(1 - shown, engine.renderState.activeSlot)
+        playerOf(b).playbackState = Player.STATE_READY
+        assertTrue("the clip on screen holds the large decoder", guard.anyHeldBesides(Any()))
+
+        val c = video("c")
+        engine.prepare(c)
+        val pc = playerOf(c)
+        assertEquals("opened without a decoder to read its size", 0, pc.preparesSinceMedia)
+        pc.videoTrack(3840, 2160)
+        assertTrue("the next one is parked behind it in turn", pc.videoOff)
+        assertTrue(errors.isEmpty())
     }
 
     @Test
@@ -783,7 +818,7 @@ class DualVideoStateMachineTest {
 
         assertEquals("its player is stopped, freeing the decoder", stops + 1, pb.stops)
         assertTrue("and its source opened again without one", pb.videoOff)
-        assertTrue(engine.isNextReady)
+        assertTrue(engine.isStagedReady)
     }
 
     @Test
@@ -800,7 +835,7 @@ class DualVideoStateMachineTest {
         assertEquals(stops, pb.stops)
         idle(2_100)
         assertEquals("parked", stops + 1, pb.stops)
-        assertTrue(engine.isNextReady)
+        assertTrue(engine.isStagedReady)
         assertTrue(preloadErrors.isEmpty())
 
         val prepares = pb.prepares
@@ -1024,7 +1059,7 @@ class DualVideoStateMachineTest {
         val d = video("d")
         engine.prepare(d)
         assertEquals("the clip after it is parked", 0, playerOf(d).preparesSinceMedia)
-        assertTrue(engine.isNextReady)
+        assertTrue(engine.isStagedReady)
     }
 
     @Test
@@ -1065,7 +1100,7 @@ class DualVideoStateMachineTest {
         val c = video("c")
         engine.prepare(c)
         assertEquals("a healthy clip drawing proves nothing; seamless cuts stay on", 1, playerOf(c).preparesSinceMedia)
-        assertFalse(engine.isNextReady)
+        assertFalse(engine.isStagedReady)
     }
 
     @Test
@@ -1083,7 +1118,7 @@ class DualVideoStateMachineTest {
         val d = video("d")
         engine.prepare(d)
         assertEquals("staging still opens a second decoder", 1, playerOf(d).preparesSinceMedia)
-        assertFalse(engine.isNextReady)
+        assertFalse(engine.isStagedReady)
     }
 
     @Test
@@ -1103,7 +1138,7 @@ class DualVideoStateMachineTest {
         val e = video("e")
         engine.prepare(e)
         assertEquals(1, playerOf(e).preparesSinceMedia)
-        assertFalse(engine.isNextReady)
+        assertFalse(engine.isStagedReady)
     }
 
     @Test
@@ -1142,7 +1177,7 @@ class DualVideoStateMachineTest {
         assertEquals("d is staged on the hidden slot", d.uri, pc.uri)
 
         pc.firstFrame()
-        assertTrue(engine.isNextReady)
+        assertTrue(engine.isStagedReady)
         engine.play(d)
         assertEquals(1 - shown, engine.renderState.activeSlot)
     }
@@ -1269,7 +1304,7 @@ class DualVideoStateMachineTest {
         val d = video("d")
         // The worst case: the host plays the next clip from inside the error callback, while the
         // watchdog tick that failed the clip is still on the stack.
-        engine.onErrorCallback = {
+        engine.onError = {
             errors += it
             engine.play(d)
         }
@@ -1345,7 +1380,7 @@ class DualVideoStateMachineTest {
     }
 
     private fun recordRecoveries(): MutableList<Recovery> = mutableListOf<Recovery>().also { list ->
-        engine.onRecoveredCallback = { id, cause, attempt, otherOpen, message -> list += Recovery(id, cause, attempt, otherOpen).also { it.message = message } }
+        engine.onRecovered = { id, cause, attempt, otherOpen, message -> list += Recovery(id, cause, attempt, otherOpen).also { it.message = message } }
     }
 
     @Test
@@ -1440,7 +1475,7 @@ class DualVideoStateMachineTest {
         engine.prepare(next)
         playerOf(next).firstFrame()
         playerOf(playing).error(PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED)
-        assertTrue("the staged clip is parked", engine.isNextReady)
+        assertTrue("the staged clip is parked", engine.isStagedReady)
         engine.play(next)
         playerOf(next).apply {
             firstFrame()
@@ -1544,7 +1579,7 @@ class DualVideoStateMachineTest {
         assertEquals(2, pa.playlist.size)
         assertFalse("it plays on into the queued clip", pa.pauseAtEnd)
         assertNull("the other slot stays empty, with no decoder", other.mediaItem)
-        assertTrue(engine.isNextReady)
+        assertTrue(engine.isStagedReady)
     }
 
     @Test
@@ -1641,7 +1676,7 @@ class DualVideoStateMachineTest {
         assertTrue(errors.isEmpty())
         assertEquals(1, pa.playlist.size)
         assertEquals(prepares + 1, pa.prepares)
-        assertFalse(engine.isNextReady)
+        assertFalse(engine.isStagedReady)
     }
 
     @Test
@@ -1674,7 +1709,7 @@ class DualVideoStateMachineTest {
         assertTrue(pb.videoOff)
         assertEquals(0, pb.prepares)
         assertEquals(1, pb.opensAhead)
-        assertFalse(engine.isNextReady)
+        assertFalse(engine.isStagedReady)
     }
 
     @Test
@@ -2092,9 +2127,9 @@ class DualVideoStateMachineTest {
         val pa = playerOf(a)
 
         assertFalse(pa.hasSurface)
-        assertFalse(engine.isNextReady)
+        assertFalse(engine.isStagedReady)
         pa.ready()
-        assertTrue(engine.isNextReady)
+        assertTrue(engine.isStagedReady)
     }
 
     @Test

@@ -133,8 +133,6 @@ object Media {
         n: Int,
         placement: GaplessPlacement = GaplessPlacement.Full,
         volume: Float = 0f,
-        /** Whether the asset says how big the clip is, as an app that knows it would. */
-        sized: Boolean = true,
         /** How long to play a clip for, when shorter than its file. */
         durationMs: Long? = null,
     ): GaplessAsset {
@@ -144,7 +142,7 @@ object Media {
         return when (s.kind) {
             Kind.Video -> GaplessAsset.Video(
                 id = id, uri = uri, mimeType = s.mime,
-                width = s.width.takeIf { sized }, height = s.height.takeIf { sized },
+                width = s.width, height = s.height,
                 volume = volume, durationMs = durationMs, placement = placement,
             )
             Kind.Image -> GaplessAsset.Image(id = id, uri = uri, animationLoops = s.loops, placement = placement)

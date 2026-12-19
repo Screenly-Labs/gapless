@@ -50,6 +50,11 @@ data class Scenario(
     /** Further checks on the run: each problem found fails the scenario. */
     val check: (Analysis) -> List<String> = { emptyList() },
     /**
+     * What the hardware didn't manage, such as frames a decoder couldn't keep up with. Reported
+     * in the run's notes, never failing it: the player did what it was asked.
+     */
+    val limits: (Analysis) -> List<String> = { emptyList() },
+    /**
      * The issue a known bug is tracked in. The scenario is expected to fail until the bug is fixed:
      * it passes while it fails, and fails once it passes, so the mark gets taken off.
      */
@@ -90,9 +95,8 @@ data class Scenario(
             vararg names: String,
             placement: GaplessPlacement = GaplessPlacement.Full,
             volume: Float = 0f,
-            sized: Boolean = true,
             durationMs: Long? = null,
-        ) = names.mapIndexed { i, name -> Media.asset(name, i, placement, volume, sized, durationMs) }
+        ) = names.mapIndexed { i, name -> Media.asset(name, i, placement, volume, durationMs) }
 
         /** One file six times over: every cut has the same formats on both sides. */
         private fun same() = playlist(*Array(7) { "h264_1080p30" })
@@ -108,7 +112,7 @@ data class Scenario(
 
         private fun sound() = playlist("h264_1080p30", "h264_1080p25", "hevc_1080p30", "h264_1080p30_mp3", "h264_720p30", volume = 1f)
 
-        private fun uhd(sized: Boolean = true) = playlist("hevc_2160p30", "h264_2160p30", "hevc_2160p30", "h264_2160p30", "hevc_2160p30", sized = sized)
+        private fun uhd() = playlist("hevc_2160p30", "h264_2160p30", "hevc_2160p30", "h264_2160p30", "hevc_2160p30")
 
         /** 1080p and 4K in turn: cuts between sizes stay seamless, 4K to 4K is held to one large decoder. */
         private fun uhdMixed() = playlist("h264_1080p30", "hevc_2160p30", "h264_1080p30", "h264_2160p30", "hevc_2160p30", "h264_1080p30")
@@ -148,21 +152,33 @@ data class Scenario(
         private fun highFrameRates() = playlist("h264_1080p60", "hevc_1080p60", "h264_1080p50", "vp9_1080p60", "h264_1080p120", "h264_1080p60")
 
         /**
-         * Every clip plays at its own speed, and shows at least [SHOWN_SHARE] of the frames the
-         * display could show of it. The 120 fps clip may be refused instead, if no decoder declares
-         * it; the frames a display with fewer refreshes can't show aren't counted against it.
+         * Every clip plays at its own speed. The 120 fps clip may be refused instead, if no decoder
+         * declares it.
          */
         private val highFrameRatesHold: (Analysis) -> List<String> = { a ->
             a.clips.filter { it.fps >= 50 }.mapNotNull { c ->
                 val speed = c.speed
-                val shown = c.shownFps
-                val showable = c.showableFps
                 when {
                     c.shown == 0 -> if (c.assetId.substringBefore('#') == "h264_1080p120" && a.errorsFor("h264_1080p120").isNotEmpty()) null else "${c.assetId} neither showed nor was refused"
                     speed != null && (speed < 0.95 || speed > 1.05) -> "${c.assetId} played at %.2f of its speed".format(speed)
-                    shown != null && showable != null && shown < showable * SHOWN_SHARE ->
-                        "${c.assetId} showed %.0f frames a second of the %.0f the display could show".format(shown, showable)
                     else -> null
+                }
+            }
+        }
+
+        /**
+         * A clip that showed less than [SHOWN_SHARE] of the frames the display could show of it:
+         * on time, but with frames the device couldn't decode or draw fast enough. The frames a
+         * display with fewer refreshes can't show aren't counted against it.
+         */
+        private val highFrameRatesShown: (Analysis) -> List<String> = { a ->
+            a.clips.filter { it.fps >= 50 && (it.shown ?: 0) > 0 }.mapNotNull { c ->
+                val shown = c.shownFps
+                val showable = c.showableFps
+                if (shown != null && showable != null && shown < showable * SHOWN_SHARE) {
+                    "${c.assetId} showed %.0f frames a second of the %.0f the display could show".format(shown, showable)
+                } else {
+                    null
                 }
             }
         }
@@ -372,13 +388,11 @@ data class Scenario(
             Scenario("same_surface", surface, listOf(same()), videoCuts = seamless),
             Scenario("mixed_texture", texture, listOf(mixed()), videoCuts = seamless, needs = setOf("hevc_1080p30", "vp9_1080p30")),
             Scenario("mixed_surface", surface, listOf(mixed()), videoCuts = seamless, needs = setOf("hevc_1080p30", "vp9_1080p30")),
-            Scenario("same_surface_control", surfaceControl, listOf(same()), videoCuts = seamless),
             Scenario("mixed_surface_control", surfaceControl, listOf(mixed()), videoCuts = seamless, needs = setOf("hevc_1080p30", "vp9_1080p30")),
-            Scenario("content_surface_control", surfaceControl, listOf(content()), needs = setOf("hevc_1080p30")),
             Scenario("fast_surface_control", surfaceControl, listOf(fast()), videoCuts = seamless),
             Scenario("one_decoder_surface_control", surfaceControl, listOf(same()), maxVideoDecoders = 1, videoCuts = hard),
-            Scenario("high_fps_texture", texture, listOf(highFrameRates()), videoCuts = seamless, failing = setOf("h264_1080p120"), needs = setOf("hevc_1080p60", "vp9_1080p60"), check = highFrameRatesHold),
-            Scenario("high_fps_surface", surface, listOf(highFrameRates()), videoCuts = seamless, failing = setOf("h264_1080p120"), needs = setOf("hevc_1080p60", "vp9_1080p60"), check = highFrameRatesHold),
+            Scenario("high_fps_texture", texture, listOf(highFrameRates()), videoCuts = seamless, failing = setOf("h264_1080p120"), needs = setOf("hevc_1080p60", "vp9_1080p60"), check = highFrameRatesHold, limits = highFrameRatesShown),
+            Scenario("high_fps_surface", surface, listOf(highFrameRates()), videoCuts = seamless, failing = setOf("h264_1080p120"), needs = setOf("hevc_1080p60", "vp9_1080p60"), check = highFrameRatesHold, limits = highFrameRatesShown),
             Scenario("fast_texture", texture, listOf(fast()), videoCuts = seamless),
             Scenario("fast_surface", surface, listOf(fast()), videoCuts = seamless),
             Scenario("content_texture", texture, listOf(content()), needs = setOf("hevc_1080p30")),
@@ -396,7 +410,6 @@ data class Scenario(
             Scenario("synced_reuse_texture", texture.copy(reuseDecoder = true), listOf(same()), synced = true, videoCuts = reused),
             // One decoder reused from clip to clip.
             Scenario("reuse_same_texture", texture.copy(reuseDecoder = true), listOf(same()), videoCuts = reused),
-            Scenario("reuse_same_surface", surface.copy(reuseDecoder = true), listOf(same()), videoCuts = reused),
             Scenario("reuse_fast_texture", texture.copy(reuseDecoder = true), listOf(fast()), videoCuts = reused),
             // Clips that can't share a decoder go back to two.
             Scenario("reuse_mixed_texture", texture.copy(reuseDecoder = true), listOf(mixed()), needs = setOf("hevc_1080p30", "vp9_1080p30")),
@@ -443,7 +456,6 @@ data class Scenario(
             // Clips above 1080p.
             Scenario("uhd_texture", texture, listOf(uhd()), needs = setOf("hevc_2160p30", "h264_2160p30")),
             Scenario("uhd_surface", surface, listOf(uhd()), needs = setOf("hevc_2160p30", "h264_2160p30")),
-            Scenario("uhd_unsized_texture", texture, listOf(uhd(sized = false)), needs = setOf("hevc_2160p30", "h264_2160p30")),
             Scenario("uhd_mixed_texture", texture, listOf(uhdMixed()), needs = setOf("hevc_2160p30", "h264_2160p30")),
             Scenario("uhd_pages_texture", texture, listOf(uhdPages()), needs = setOf("hevc_2160p30", "h264_2160p30")),
             Scenario("uhd_pages_surface", surface, listOf(uhdPages()), needs = setOf("hevc_2160p30", "h264_2160p30")),

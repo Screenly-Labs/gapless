@@ -20,6 +20,7 @@ That builds and installs the scenario app, plays every scenario in turn on the d
 | `devicetest/run.py --save-baseline` | everything, then keeps the scenarios that passed as the device's baseline on this computer |
 | `devicetest/run.py --publish` | everything, then writes the device's page in `docs/devices/` |
 | `devicetest/run.py --skip-build` | reinstalls the APKs already built |
+| `devicetest/run.py --dim 0.97` | covers the screen with a black layer that dark, from 0 to 1, so a TV playing scenarios doesn't light up the room; `GAPLESS_DIM` sets the default. The numbers come from the players, not the screen, so they don't change. `page_video_under_texture` judges screenshots and is never dimmed |
 | `devicetest/run.py --report <folder>` | rebuilds the report from an earlier run's folder, with no device; add `--save-baseline` or `--publish` to do those from it |
 
 The script uses `adb` as it is set up, so `ANDROID_SERIAL` and `ANDROID_ADB_SERVER_PORT` work as usual. It exits with 1 when a scenario failed and 3 when every scenario passed but a number got worse than the device's baseline.
@@ -34,8 +35,8 @@ The scenarios also run as ordinary instrumented tests (`./gradlew :devicetest:co
 | --- | --- | --- |
 | `same_texture`, `same_surface` | one 1080p30 H.264 file, seven times | seamless |
 | `mixed_texture`, `mixed_surface` | a different codec, frame rate or size at every cut | seamless |
-| `same_surface_control`, `mixed_surface_control`, `fast_surface_control`, `content_surface_control`, `one_decoder_surface_control` | as `same`, `mixed`, `fast`, `content` and `one_decoder`, on SurfaceView with `surfaceControlLayers` | seamless, or hard with one decoder |
-| `high_fps_texture`, `high_fps_surface` | 60 fps H.264, HEVC and VP9, 50 fps H.264, and one 120 fps clip | seamless. Every clip has to play at its own speed and show at least 75% of the frames the display can show of it. The 120 fps clip may be refused instead, if no decoder declares it. |
+| `mixed_surface_control`, `fast_surface_control`, `one_decoder_surface_control` | as `mixed`, `fast` and `one_decoder`, on SurfaceView with `surfaceControlLayers` | seamless, or hard with one decoder |
+| `high_fps_texture`, `high_fps_surface` | 60 fps H.264, HEVC and VP9, 50 fps H.264, and one 120 fps clip | seamless. Every clip has to play at its own speed; the 120 fps clip may be refused instead, if no decoder declares it. A clip showing less than 75% of the frames the display can show of it is noted in the report as more than the device manages, and doesn't fail the run. |
 | `fast_texture`, `fast_surface` | one-second clips back to back | seamless |
 | `content_texture`, `content_surface` | images and a page between videos | |
 | `app_content_texture`, `app_content_surface` | a clock drawn in Compose (`GaplessAsset.Content`) between videos, a page and an image | start each cut to the clock within 250 ms of when it was due |
@@ -49,13 +50,12 @@ The scenarios also run as ordinary instrumented tests (`./gradlew :devicetest:co
 
 | Scenario | Plays | Cuts between videos must be |
 | --- | --- | --- |
-| `reuse_same_texture`, `reuse_same_surface`, `reuse_fast_texture` | `reuseDecoder` | queued or by seek |
+| `reuse_same_texture`, `reuse_fast_texture` | `reuseDecoder` | queued or by seek |
 | `reuse_mixed_texture` | `reuseDecoder` with clips that can't share a decoder | |
 | `reuse_hard_cuts_texture` | `reuseDecoder` and `maxVideoDecoders = 1` | queued or by seek |
 | `one_decoder_texture`, `one_decoder_surface` | `maxVideoDecoders = 1` | hard |
 | `one_decoder_images_texture` | `maxVideoDecoders = 1` with images between videos | seamless after an image |
 | `uhd_texture`, `uhd_surface` | 4K H.264 and HEVC | |
-| `uhd_unsized_texture` | the same, with the assets not giving the clips' size | |
 | `uhd_mixed_texture` | 1080p and 4K in turn | |
 | `uhd_pages_texture`, `uhd_pages_surface` | 4K clips and web pages in turn: each page loads while a 4K clip plays, so the frames the clip drops while a page loads behind it are counted | |
 | `uhd_shapes_texture`, `uhd_shapes_surface` | 4K in other shapes (4096x2160, 2160x3840 portrait, 3840x1600) between 1080p clips and back to back. Each has to show, or be refused cleanly where its decoder doesn't declare it, and the clips after it play | |

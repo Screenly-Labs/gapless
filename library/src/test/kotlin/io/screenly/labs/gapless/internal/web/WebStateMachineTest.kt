@@ -6,6 +6,7 @@ import io.screenly.labs.gapless.GaplessWebConfig
 import io.screenly.labs.gapless.internal.ContentSize
 import io.screenly.labs.gapless.internal.Framing
 import io.screenly.labs.gapless.internal.PlaybackItem
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import org.junit.After
@@ -46,12 +47,15 @@ class WebStateMachineTest {
     private val shown = mutableListOf<UUID>()
     private val probed = mutableListOf<Any>()
     private var rendererResponds = true
-    private var onProbe: () -> Unit = {}
+    private var onProbe: suspend () -> Unit = {}
+    private var rendererKillable = false
 
     private val machine = WebStateMachine(
         context = ApplicationProvider.getApplicationContext(),
         scope = scope,
         respondsToScript = { view -> probed += view; onProbe(); rendererResponds },
+        // Robolectric's WebView has no renderer to kill.
+        killRenderer = { rendererKillable },
     ).also { m ->
         m.onError = { errors += it }
         m.onShown = { shown += it }
@@ -91,10 +95,10 @@ class WebStateMachineTest {
         val view = machine.renderState.webViewB!!
 
         painted(view, item.url)
-        assertFalse(machine.pageCommitted)
+        assertFalse(machine.isStagedReady)
 
         callReady(view)
-        assertTrue(machine.pageCommitted)
+        assertTrue(machine.isStagedReady)
     }
 
     @Test
@@ -104,9 +108,9 @@ class WebStateMachineTest {
         val view = machine.renderState.webViewB!!
 
         callReady(view)
-        assertFalse(machine.pageCommitted)
+        assertFalse(machine.isStagedReady)
         painted(view, item.url)
-        assertTrue(machine.pageCommitted)
+        assertTrue(machine.isStagedReady)
     }
 
     @Test
@@ -116,7 +120,7 @@ class WebStateMachineTest {
         val view = machine.renderState.webViewB!!
 
         painted(view, item.url)
-        assertTrue(machine.pageCommitted)
+        assertTrue(machine.isStagedReady)
     }
 
     @Test
@@ -126,7 +130,7 @@ class WebStateMachineTest {
         val view = machine.renderState.webViewB!!
 
         painted(view, "data:text/html;charset=utf-8;base64,PGh0bWw+")
-        assertFalse(machine.pageCommitted)
+        assertFalse(machine.isStagedReady)
     }
 
     @Test
@@ -136,7 +140,7 @@ class WebStateMachineTest {
 
         painted(machine.renderState.webViewB!!, item.url)
 
-        assertTrue(machine.pageCommitted)
+        assertTrue(machine.isStagedReady)
     }
 
     @Test
@@ -330,9 +334,9 @@ class WebStateMachineTest {
         val view = machine.renderState.webViewA!!
         painted(view, next.url)
 
-        assertFalse("the staged page still waits for its ready call", machine.pageCommitted)
+        assertFalse("the staged page still waits for its ready call", machine.isStagedReady)
         callReady(view)
-        assertTrue(machine.pageCommitted)
+        assertTrue(machine.isStagedReady)
     }
 
     /** A refreshing page on screen in slot B with [next] staged straight after it started, in slot A. */
@@ -349,7 +353,7 @@ class WebStateMachineTest {
         machine.play(board)
         machine.prepare(next) // as a host does on Started
         painted(machine.renderState.webViewA!!, next.url)
-        assertTrue(machine.pageCommitted)
+        assertTrue(machine.isStagedReady)
         return board
     }
 
@@ -378,17 +382,17 @@ class WebStateMachineTest {
 
         advance(1_001) // the refresh borrows the hidden slot
         assertEquals(board.url, shadowOf(a).lastLoadedUrl)
-        assertFalse("the staged page isn't in its slot", machine.pageCommitted)
+        assertFalse("the staged page isn't in its slot", machine.isStagedReady)
 
         painted(a, board.url)
-        assertFalse("the refreshed copy painting doesn't make the staged page ready", machine.pageCommitted)
+        assertFalse("the refreshed copy painting doesn't make the staged page ready", machine.isStagedReady)
         scope.testScheduler.runCurrent()
         assertEquals("the refreshed copy is on screen", 0, machine.renderState.activeSlot)
 
         advance(151) // the staged page goes back into the slot now hidden
         assertEquals(next.url, shadowOf(b).lastLoadedUrl)
         painted(b, next.url)
-        assertTrue(machine.pageCommitted)
+        assertTrue(machine.isStagedReady)
 
         machine.play(next)
         assertEquals(1, machine.renderState.activeSlot)
@@ -430,7 +434,7 @@ class WebStateMachineTest {
         assertEquals(1, machine.renderState.activeSlot)
         assertEquals(next.url, shadowOf(a).lastLoadedUrl)
         painted(a, next.url)
-        assertTrue(machine.pageCommitted)
+        assertTrue(machine.isStagedReady)
     }
 
     // Telling a page it is on screen
@@ -506,7 +510,7 @@ class WebStateMachineTest {
         assertEquals(listOf("HTTP Error on Slot B: 502"), errors)
         assertTrue(preloadErrors.isEmpty())
         painted(hidden, next.url)
-        assertTrue("the preloaded page is still good", machine.pageCommitted)
+        assertTrue("the preloaded page is still good", machine.isStagedReady)
     }
 
     @Test
@@ -560,7 +564,7 @@ class WebStateMachineTest {
 
         assertTrue(shadowOf(handler).wasCancelCalled())
         assertEquals(listOf("https://example.com/a: SSL Error on Slot B: certificate has expired"), preloadErrors)
-        assertFalse(machine.pageCommitted)
+        assertFalse(machine.isStagedReady)
     }
 
     @Test
@@ -724,7 +728,7 @@ class WebStateMachineTest {
         assertSame(served, client.shouldInterceptRequest(view, request))
         client.onReceivedHttpAuthRequest(view, HttpAuthHandler::class.java.getDeclaredConstructor().apply { isAccessible = true }.newInstance(), "example.com", "dash")
         painted(view, item.url)
-        assertTrue("the library still sees the paint", m.pageCommitted)
+        assertTrue("the library still sees the paint", m.isStagedReady)
         client.onRenderProcessGone(view, object : RenderProcessGoneDetail() {
             override fun didCrash() = true
             override fun rendererPriorityAtExit() = 0
@@ -850,17 +854,17 @@ class WebStateMachineTest {
         val next = page("https://example.com/next")
         machine.prepare(next)
         painted(machine.renderState.webViewA!!, next.url)
-        assertTrue(machine.pageCommitted)
+        assertTrue(machine.isStagedReady)
 
         rendererResponds = false
         advance(30_000)
         assertEquals(1, errors.size)
-        assertFalse("its WebView went with the renderer", machine.pageCommitted)
+        assertFalse("its WebView went with the renderer", machine.isStagedReady)
         attachViews()
         val hidden = if (machine.renderState.activeSlot == 0) machine.renderState.webViewB!! else machine.renderState.webViewA!!
         assertEquals(next.url, shadowOf(hidden).lastLoadedUrl)
         painted(hidden, next.url)
-        assertTrue(machine.pageCommitted)
+        assertTrue(machine.isStagedReady)
 
         machine.play(next)
         assertEquals("cut to at once", next.playbackId, shown.last())
@@ -879,6 +883,134 @@ class WebStateMachineTest {
         attachViews()
         val hidden = if (machine.renderState.activeSlot == 0) machine.renderState.webViewB!! else machine.renderState.webViewA!!
         assertEquals(next.url, shadowOf(hidden).lastLoadedUrl)
+    }
+
+    @Test
+    fun `a page staged behind one that hangs as its refresh starts is ready once it paints again`() {
+        val board = PlaybackItem.Web("https://example.com/board", refreshIntervalMs = 32_000).also { it.assetId = "board" }
+        machine.prepare(board)
+        attachViews()
+        painted(machine.renderState.webViewB!!, board.url)
+        machine.play(board)
+        val next = page("https://example.com/next")
+        machine.prepare(next)
+        painted(machine.renderState.webViewA!!, next.url)
+
+        // Each check takes 3 s to go unanswered: 30 to 33 s and 33 to 36 s, with the refresh
+        // starting in between, at 32 s.
+        rendererResponds = false
+        onProbe = { delay(3_000) }
+        advance(36_001)
+        assertEquals(1, errors.size)
+
+        attachViews()
+        val hidden = if (machine.renderState.activeSlot == 0) machine.renderState.webViewB!! else machine.renderState.webViewA!!
+        assertEquals(next.url, shadowOf(hidden).lastLoadedUrl)
+        painted(hidden, next.url)
+        assertTrue("the refresh that was cut short no longer has the slot", machine.isStagedReady)
+    }
+
+    @Test
+    fun `a cut that arrives while a slow refresh has the hidden slot keeps the page it loaded`() {
+        val next = page("https://example.com/next")
+        val board = refreshingWithNextStaged(next)
+        val a = machine.renderState.webViewA!!
+        advance(1_001) // the refresh borrows the hidden slot
+        advance(5_001) // doesn't paint in time, and is given longer as the renderer answers
+        assertTrue(errors.isEmpty())
+
+        machine.play(next)
+        advance(0) // the cancelled refresh unwinds
+        assertEquals(next.url, shadowOf(a).lastLoadedUrl)
+
+        painted(a, next.url)
+        scope.testScheduler.runCurrent()
+        assertEquals(0, machine.renderState.activeSlot)
+        assertEquals(listOf(board.playbackId, next.playbackId), shown)
+    }
+
+    @Test
+    fun `a cut to a staged page while a killed renderer dies reports that page, whose view went too`() {
+        show("https://example.com/hangs-later")
+        val next = page("https://example.com/next")
+        machine.prepare(next)
+        painted(machine.renderState.webViewA!!, next.url)
+        val before = machine.renderState
+        rendererResponds = false
+        rendererKillable = true
+        advance(30_000) // killed, and given 2 s to go
+        assertTrue(errors.isEmpty())
+
+        machine.play(next)
+        assertEquals(next.playbackId, shown.last())
+        advance(0)
+
+        assertEquals(listOf(WebStateMachine.RENDERER_HUNG), errors)
+        assertNotSame(before.webViewA, machine.renderState.webViewA)
+        assertNotSame(before.webViewB, machine.renderState.webViewB)
+        // Once: its hang check went with it.
+        advance(60_000)
+        assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun `a cut to an unstaged page while a killed renderer dies reports that page once`() {
+        show("https://example.com/hangs-later")
+        rendererResponds = false
+        rendererKillable = true
+        advance(30_000)
+        assertTrue(errors.isEmpty())
+
+        val other = page("https://example.com/other")
+        machine.play(other)
+        advance(0)
+
+        assertEquals(listOf(WebStateMachine.RENDERER_HUNG), errors)
+        assertFalse(other.playbackId in shown)
+        advance(60_000)
+        assertEquals(1, errors.size)
+        assertFalse(other.playbackId in shown)
+    }
+
+    @Test
+    fun `clearing the slots while a killed renderer dies reports nothing`() {
+        show("https://example.com/hangs-later")
+        rendererResponds = false
+        rendererKillable = true
+        advance(30_000)
+
+        machine.clear()
+        advance(60_000)
+
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun `a page kept as a cover is no longer checked or refreshed, and reports nothing`() {
+        playRefreshing(intervalMs = 1_000)
+        val before = machine.renderState
+        rendererResponds = false
+
+        machine.keepAsCover()
+        advance(60_000)
+
+        assertTrue(probed.isEmpty())
+        assertTrue(errors.isEmpty())
+        assertSame(before.webViewA, machine.renderState.webViewA)
+        assertSame(before.webViewB, machine.renderState.webViewB)
+    }
+
+    @Test
+    fun `a page kept as a cover while its killed renderer dies reports nothing`() {
+        show("https://example.com/hangs-later")
+        rendererResponds = false
+        rendererKillable = true
+        advance(30_000)
+
+        machine.keepAsCover()
+        advance(60_000)
+
+        assertTrue(errors.isEmpty())
     }
 
     @Test
@@ -941,6 +1073,24 @@ class WebStateMachineTest {
     }
 
     @Test
+    fun `a page staged while a second cut waits to paint is held for that cut too`() {
+        val slow = page("https://example.com/slow")
+        machine.prepare(slow)
+        machine.play(slow)
+        advance(2_000)
+        val other = page("https://example.com/other")
+        machine.play(other) // cancels the first wait and starts its own
+        advance(0)
+
+        machine.prepare(page("https://example.com/next"))
+        attachViews()
+
+        assertEquals("not loaded over the page the cut waits for", other.url, shadowOf(machine.renderState.webViewB).lastLoadedUrl)
+        advancePastPaintTimeout()
+        assertEquals(listOf(other.playbackId), shown)
+    }
+
+    @Test
     fun `the next page plays on the replacement WebViews`() {
         rendererResponds = false
         val hung = page("https://example.com/hung")
@@ -958,5 +1108,66 @@ class WebStateMachineTest {
         assertEquals(listOf(next.playbackId), shown)
         assertEquals(1, machine.renderState.activeSlot)
         assertSame(replacements.webViewB, machine.renderState.webViewB)
+    }
+
+    @Test
+    fun `a page staged straight after the slots are cleared under a waiting cut is loaded`() {
+        machine.play(page("https://example.com/slow"))
+        advance(2_000)
+
+        machine.clear() // something that isn't a page was cut to
+        val next = page("https://example.com/next")
+        machine.prepare(next) // before the cancelled wait has unwound
+        attachViews()
+        advance(0)
+
+        assertEquals(next.url, shadowOf(machine.renderState.webViewB).lastLoadedUrl)
+        painted(machine.renderState.webViewB!!, next.url)
+        assertTrue(machine.isStagedReady)
+        assertTrue(shown.isEmpty())
+    }
+
+    @Test
+    fun `a cut that was still waiting to paint is given up when the page before it becomes a cover`() {
+        val first = show("https://example.com/first")
+        val slow = page("https://example.com/slow")
+        machine.play(slow)
+        advance(2_000)
+
+        machine.keepAsCover() // a video was cut to; the first page covers it
+        painted(machine.renderState.webViewA!!, slow.url)
+        advance(60_000)
+
+        assertEquals("the cover isn't swapped for a page nobody asked for any more", listOf(first.playbackId), shown)
+        assertEquals(1, machine.renderState.activeSlot)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun `a page that fails while its renderer is checked isn't swapped in`() {
+        val first = show("https://example.com/first")
+        val broken = page("https://example.com/broken")
+        machine.play(broken)
+        // It hasn't painted in 5 s; its renderer takes a second to answer, and the page fails meanwhile.
+        onProbe = { delay(1_000) }
+        advance(5_500)
+        httpError(machine.renderState.webViewA!!, broken.url)
+        advance(60_000)
+
+        assertEquals("the page on screen stays", listOf(first.playbackId), shown)
+        assertEquals(1, machine.renderState.activeSlot)
+        assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun `a staged page that fails is no longer ready`() {
+        val item = page("https://example.com/breaks")
+        machine.prepare(item)
+        val view = machine.renderState.webViewB!!
+        painted(view, item.url)
+        assertTrue(machine.isStagedReady)
+
+        httpError(view, item.url) // it reloaded itself, and that failed
+        assertFalse(machine.isStagedReady)
     }
 }
