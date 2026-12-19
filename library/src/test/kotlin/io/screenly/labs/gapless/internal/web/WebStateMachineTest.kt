@@ -46,11 +46,12 @@ class WebStateMachineTest {
     private val shown = mutableListOf<UUID>()
     private val probed = mutableListOf<Any>()
     private var rendererResponds = true
+    private var onProbe: () -> Unit = {}
 
     private val machine = WebStateMachine(
         context = ApplicationProvider.getApplicationContext(),
         scope = scope,
-        respondsToScript = { view -> probed += view; rendererResponds },
+        respondsToScript = { view -> probed += view; onProbe(); rendererResponds },
     ).also { m ->
         m.onError = { errors += it }
         m.onShown = { shown += it }
@@ -808,6 +809,76 @@ class WebStateMachineTest {
         assertNotNull(machine.renderState.webViewB)
         assertNotSame(before.webViewA, machine.renderState.webViewA)
         assertNotSame(before.webViewB, machine.renderState.webViewB)
+    }
+
+    @Test
+    fun `a renderer that hangs while its page is on screen is replaced and the page reported`() {
+        val item = show("https://example.com/hangs-later")
+        val before = machine.renderState
+        advance(30_000)
+        assertEquals("a page that answers is left alone", listOf<Any>(before.webViewB!!), probed)
+        assertTrue(errors.isEmpty())
+
+        rendererResponds = false
+        advance(30_000)
+
+        assertEquals(1, errors.size)
+        assertTrue(errors.single().startsWith(WebStateMachine.RENDERER_HUNG))
+        assertEquals(listOf(item.playbackId), shown)
+        assertNotSame(before.webViewA, machine.renderState.webViewA)
+        assertNotSame(before.webViewB, machine.renderState.webViewB)
+        // Reported once: nothing is left on screen to check.
+        advance(60_000)
+        assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun `a page on screen that misses one check and answers the next is left alone`() {
+        show("https://example.com/busy")
+        val before = machine.renderState
+        onProbe = { rendererResponds = probed.size != 1 }
+        advance(30_000)
+
+        assertEquals(2, probed.size)
+        assertTrue(errors.isEmpty())
+        assertSame(before.webViewB, machine.renderState.webViewB)
+    }
+
+    @Test
+    fun `a page staged behind one that hangs on screen is staged again on the new renderer`() {
+        show("https://example.com/hangs-later")
+        val next = page("https://example.com/next")
+        machine.prepare(next)
+        painted(machine.renderState.webViewA!!, next.url)
+        assertTrue(machine.pageCommitted)
+
+        rendererResponds = false
+        advance(30_000)
+        assertEquals(1, errors.size)
+        assertFalse("its WebView went with the renderer", machine.pageCommitted)
+        attachViews()
+        val hidden = if (machine.renderState.activeSlot == 0) machine.renderState.webViewB!! else machine.renderState.webViewA!!
+        assertEquals(next.url, shadowOf(hidden).lastLoadedUrl)
+        painted(hidden, next.url)
+        assertTrue(machine.pageCommitted)
+
+        machine.play(next)
+        assertEquals("cut to at once", next.playbackId, shown.last())
+        assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun `a page staged behind one whose refresh hangs is staged again on the new renderer`() {
+        val next = page("https://example.com/next")
+        refreshingWithNextStaged(next)
+        rendererResponds = false
+        advance(1_001) // the refresh borrows the hidden slot
+        advance(5_001) // and doesn't paint
+        assertEquals(1, errors.size)
+
+        attachViews()
+        val hidden = if (machine.renderState.activeSlot == 0) machine.renderState.webViewB!! else machine.renderState.webViewA!!
+        assertEquals(next.url, shadowOf(hidden).lastLoadedUrl)
     }
 
     @Test

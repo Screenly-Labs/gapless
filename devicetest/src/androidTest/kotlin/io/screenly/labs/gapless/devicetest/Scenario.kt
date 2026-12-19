@@ -169,6 +169,30 @@ data class Scenario(
 
         private const val SHOWN_SHARE = 0.75
 
+        /**
+         * The page that hangs on screen is shown, then reported once while it is still its turn,
+         * and the page staged behind it is cut to on time, on the new renderer. The busy page,
+         * which answers late, mustn't be reported: an error for it fails the run as any other.
+         */
+        private val hangIsNoticed: (Analysis) -> List<String> = { a ->
+            val page = "page_hangs_on_screen"
+            val shown = a.events.filterIsInstance<GaplessEvent.Started>().firstOrNull { it.asset.id.startsWith("$page#") }
+            val errors = a.errorsFor(page)
+            val next = a.cuts.firstOrNull { it.from.startsWith("$page#") }
+            buildList {
+                if (shown == null) add("$page never started")
+                if (errors.isEmpty()) add("$page hung and no error was reported")
+                if (errors.size > 1) add("$page was reported ${errors.size} times")
+                val after = shown?.let { s -> errors.firstOrNull()?.let { it.timestamp - s.timestamp } }
+                if (after != null && after > HANG_NOTICED_MS) add("$page was reported only after $after ms")
+                val late = next?.startedLateMs
+                if (late == null || late > LATER_MS) add("the page after $page started ${late?.toInt() ?: "no"} ms late")
+            }
+        }
+
+        /** The check at 30 s, two waits of 3 s for an answer, and 2 s for the renderer to die, with room. */
+        private const val HANG_NOTICED_MS = 42_000L
+
         private fun broken() = playlist("h264_1080p30", "broken_garbage", "h264_1080p30", "broken_truncated", "image_jpg", "broken_missing", "h264_1080p30")
 
         private fun sideBySide(left: String, right: String, n: Int = 6): List<List<GaplessAsset>> = listOf(
@@ -478,6 +502,13 @@ data class Scenario(
                 // page on screen while the next one crashes it is lost too, and reported.
                 listOf(playlist("image_jpg", "page_crash", "page_timer", "page_hung", "page_timer", "h264_1080p30")),
                 failing = setOf("page_crash", "page_hung"),
+            ),
+            Scenario(
+                "hung_on_screen_texture", texture,
+                // A page is staged behind the one that hangs: it shares the renderer, so it is lost too.
+                listOf(playlist("image_jpg", "page_busy_on_screen", "page_hangs_on_screen", "page_timer", "h264_1080p30", "page_timer")),
+                failing = setOf("page_hangs_on_screen"),
+                check = hangIsNoticed,
             ),
         ).associateBy { it.name }
 

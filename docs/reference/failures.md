@@ -103,9 +103,12 @@ What still reaches you:
   if the renderer doesn't run it either, it has hung, so the library kills it, starts both web slots on a
   fresh one and reports `PlaybackError` for the page instead of showing it. A hung renderer otherwise
   stops painting every page while its memory keeps growing. The page on screen is checked the same way
-  every 30 seconds, so a renderer that hangs while it shows is caught too. Killing it ends the app if a
-  WebView of the app's own doesn't handle losing the renderer; see
-  [A hung renderer and your own WebViews](player.md#a-hung-renderer-and-your-own-webviews). Before Android 10, or with
+  every 30 seconds, so a renderer that hangs while it shows is caught too. Killing the renderer ends the app if a
+  WebView of the app's own doesn't handle losing it; see
+  [A hung renderer and your own WebViews](player.md#a-hung-renderer-and-your-own-webviews). A page staged in
+  the player whose page hung shared that renderer, so it is loaded again on the new one. In another
+  player on the same renderer, a page on screen ends in `PlaybackError` and a staged one in
+  `PreloadError`, as after a crash. Before Android 10, or with
   WebView running in the app's process, a renderer can't be killed: the error then says that only
   restarting the app helps, which is the app's call.
 
