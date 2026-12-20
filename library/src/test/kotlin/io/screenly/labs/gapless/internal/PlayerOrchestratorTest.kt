@@ -1,5 +1,6 @@
 package io.screenly.labs.gapless.internal
 
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import io.screenly.labs.gapless.GaplessAsset
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -15,6 +16,8 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import java.time.Duration
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -28,20 +31,28 @@ class PlayerOrchestratorTest {
     private var orchestrator: PlayerOrchestrator? = null
 
     private val limits = mutableListOf<Pair<java.util.UUID, Int>>()
+    private val shown = mutableListOf<java.util.UUID>()
+    private val missed = mutableListOf<String>()
 
     private fun start(
         budget: io.screenly.labs.gapless.internal.video.DecoderBudget =
             io.screenly.labs.gapless.internal.video.DecoderBudget(io.screenly.labs.gapless.internal.video.DecoderBudget.UNLIMITED),
+        surfaceView: Boolean = false,
     ): PlayerOrchestrator =
         PlayerOrchestrator(
             context = ApplicationProvider.getApplicationContext(),
             scope = scope.backgroundScope,
             commands = commands,
             decoderBudget = budget,
+            surfaceView = surfaceView,
+            // Every input is there, as on a TV.
+            inputCheck = { null },
         ).also { o ->
             o.onPreloadError = { assetId, message -> preloadErrors += assetId to message }
             o.onError = { errors += it }
             o.onDecoderLimit = { id, limit -> limits += id to limit }
+            o.onShown = { id, _ -> shown += id }
+            o.onPreloadMissed = { assetId, _ -> missed += assetId }
             orchestrator = o
             scope.runCurrent()
         }
@@ -205,6 +216,200 @@ class PlayerOrchestratorTest {
         send(PlayerCommand.Prepare(tv))
 
         assertTrue(o.isReady(tv.playbackId))
+    }
+
+    private fun idle(ms: Long = 0) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+
+    @Test
+    fun `a cut to an input keeps what it replaced up until the input's picture comes`() {
+        val o = start()
+        val clock = content("clock")
+        send(PlayerCommand.Play(clock))
+        val tv = input("tv")
+        send(PlayerCommand.Prepare(tv))
+
+        send(PlayerCommand.Play(tv))
+        assertEquals(ActiveContent.INPUT, o.activeContent)
+        assertEquals(ActiveContent.CONTENT, o.cover)
+        assertEquals("the content under the cover stays", clock.playbackId, o.content.renderState.showing)
+
+        o.input.onVideoAvailable(tv.playbackId)
+        assertEquals(listOf(tv.playbackId), shown)
+        idle(300)
+        assertEquals("a couple of frames for the picture first", ActiveContent.CONTENT, o.cover)
+        idle(200)
+        assertEquals(ActiveContent.NONE, o.cover)
+        assertTrue(ActiveContent.CONTENT !in o.holding())
+    }
+
+    @Test
+    fun `an input with no picture takes its cover down once its own error is due`() {
+        val o = start()
+        send(PlayerCommand.Play(content("clock")))
+        send(PlayerCommand.Play(input("tv")))
+
+        idle(10_000)
+        assertEquals(ActiveContent.CONTENT, o.cover)
+        assertEquals(1, errors.size)
+        idle(600)
+        assertEquals(ActiveContent.NONE, o.cover)
+        assertTrue(ActiveContent.CONTENT !in o.holding())
+    }
+
+    @Test
+    fun `a prepare while a cover is up waits for it to go`() {
+        val o = start()
+        send(PlayerCommand.Play(content("clock")))
+        val tv = input("tv")
+        send(PlayerCommand.Play(tv))
+        val next = content("next")
+
+        send(PlayerCommand.Prepare(next))
+        assertFalse("held, so the covering content isn't replaced", o.content.renderState.slots.any { it?.playbackId == next.playbackId })
+
+        o.input.onVideoAvailable(tv.playbackId)
+        idle(500)
+        assertEquals(ActiveContent.NONE, o.cover)
+        assertTrue(o.content.renderState.slots.any { it?.playbackId == next.playbackId })
+        o.content.onLaidOut(next.playbackId)
+        assertTrue(o.isReady(next.playbackId))
+    }
+
+    @Test
+    fun `stop drops the cover and the prepare waiting on it`() {
+        val o = start()
+        send(PlayerCommand.Play(content("clock")))
+        send(PlayerCommand.Play(input("tv")))
+        val next = content("next")
+        send(PlayerCommand.Prepare(next))
+
+        send(PlayerCommand.Stop)
+        idle(15_000)
+
+        assertEquals(ActiveContent.NONE, o.cover)
+        assertEquals(ActiveContent.NONE, o.activeContent)
+        assertTrue(o.holding().isEmpty())
+        assertFalse(o.isReady(next.playbackId))
+    }
+
+    @Test
+    fun `on SurfaceView a cut to video keeps the content it replaced up for a while`() {
+        val o = start(surfaceView = true)
+        send(PlayerCommand.Play(content("clock")))
+
+        send(PlayerCommand.Play(video("clip")))
+        assertEquals(ActiveContent.VIDEO, o.activeContent)
+        assertEquals(ActiveContent.CONTENT, o.cover)
+        // Robolectric draws no frame, so the cover goes at its timeout.
+        idle(1_600)
+        assertEquals(ActiveContent.NONE, o.cover)
+        assertTrue(ActiveContent.CONTENT !in o.holding())
+    }
+
+    @Test
+    fun `on TextureView a cut to video needs no cover`() {
+        val o = start()
+        send(PlayerCommand.Play(content("clock")))
+        send(PlayerCommand.Play(video("clip")))
+        assertEquals(ActiveContent.NONE, o.cover)
+        assertTrue(ActiveContent.CONTENT !in o.holding())
+    }
+
+    @Test
+    fun `on SurfaceView video cut away from stays under what replaced it until that is drawn`() {
+        val o = start(surfaceView = true)
+        send(PlayerCommand.Play(video("clip")))
+        val clock = content("clock")
+
+        send(PlayerCommand.Play(clock))
+        assertTrue(o.videoHold)
+        o.content.onDrawn(clock.playbackId)
+        idle(50)
+        assertTrue("a couple of frames for the window first", o.videoHold)
+        idle(60)
+        assertFalse(o.videoHold)
+    }
+
+    @Test
+    fun `on SurfaceView the video hold ends by itself if nothing is drawn`() {
+        val o = start(surfaceView = true)
+        send(PlayerCommand.Play(video("clip")))
+        send(PlayerCommand.Play(content("clock")))
+        assertTrue(o.videoHold)
+        idle(450)
+        assertFalse(o.videoHold)
+    }
+
+    @Test
+    fun `a cut to something not staged, or not ready yet, is reported as missed`() {
+        val o = start()
+        send(PlayerCommand.Play(content("cold")))
+        val warm = content("warm")
+        send(PlayerCommand.Prepare(warm))
+        o.content.onLaidOut(warm.playbackId)
+        send(PlayerCommand.Play(warm))
+        val late = content("late")
+        send(PlayerCommand.Prepare(late))
+        send(PlayerCommand.Play(late))
+
+        assertEquals(listOf("cold", "late"), missed)
+    }
+
+    @Test
+    fun `the same prepare twice stages once`() {
+        val o = start()
+        val clock = content("clock")
+        send(PlayerCommand.Prepare(clock))
+        o.content.onLaidOut(clock.playbackId)
+        send(PlayerCommand.Prepare(clock))
+        assertTrue(o.isReady(clock.playbackId))
+    }
+
+    @Test
+    fun `a staged item stops counting as ready once it is played`() {
+        val o = start()
+        val clock = content("clock")
+        send(PlayerCommand.Prepare(clock))
+        o.content.onLaidOut(clock.playbackId)
+        send(PlayerCommand.Play(clock))
+        assertFalse(o.isReady(clock.playbackId))
+    }
+
+    @Test
+    fun `a rotated player refuses to stage a TV input and keeps what it shows`() {
+        val o = start()
+        o.updateRotation(90)
+        val clock = content("clock")
+        send(PlayerCommand.Play(clock))
+
+        send(PlayerCommand.Prepare(input("tv")))
+
+        assertEquals(listOf("tv" to "A TV input can't be shown in a rotated player"), preloadErrors)
+        assertEquals(clock.playbackId, o.content.renderState.showing)
+        assertEquals(ActiveContent.CONTENT, o.activeContent)
+    }
+
+    @Test
+    fun `a player that stood down stops what it plays and takes no more commands`() {
+        val o = start()
+        send(PlayerCommand.Play(content("clock")))
+
+        o.standDown()
+        assertTrue(o.stoodDown)
+        assertTrue(o.holding().isEmpty())
+
+        send(PlayerCommand.Play(content("after")))
+        assertEquals(ActiveContent.NONE, o.activeContent)
+        assertTrue(o.holding().isEmpty())
+    }
+
+    @Test
+    fun `app content shown is reported with its playback id`() {
+        val o = start()
+        val clock = content("clock")
+        send(PlayerCommand.Play(clock))
+        o.content.onDrawn(clock.playbackId)
+        assertEquals(listOf(clock.playbackId), shown)
     }
 
     @Test

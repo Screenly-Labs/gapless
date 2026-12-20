@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import io.screenly.labs.gapless.internal.PlaybackItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -101,6 +102,96 @@ class InputStateMachineTest {
         machine.play(hdmi("hdmi9"))
         assertEquals(listOf("No TV input \"hdmi9\" on this device"), errors)
         assertNull(machine.renderState)
+    }
+
+    @Test
+    fun `an input played again after losing its picture is tuned afresh`() {
+        val first = hdmi()
+        machine.play(first)
+        machine.onVideoAvailable(first.playbackId)
+        val session = machine.renderState!!.session
+        machine.onVideoUnavailable(first.playbackId, TvInputManager.VIDEO_UNAVAILABLE_REASON_UNKNOWN)
+
+        val again = hdmi()
+        machine.play(again)
+        idle()
+        assertNotEquals("a new TvView", session, machine.renderState!!.session)
+        assertEquals("not started until its picture comes", listOf(first.playbackId), shown)
+        machine.onVideoAvailable(again.playbackId)
+        assertEquals(listOf(first.playbackId, again.playbackId), shown)
+    }
+
+    @Test
+    fun `an input played again after its connection failed is tuned afresh`() {
+        val first = hdmi()
+        machine.play(first)
+        machine.onVideoAvailable(first.playbackId)
+        val session = machine.renderState!!.session
+        machine.onConnectionFailed(first.playbackId, "session failed")
+        assertEquals(listOf("Input hdmi2: session failed"), errors)
+
+        machine.play(hdmi())
+        assertNotEquals(session, machine.renderState!!.session)
+    }
+
+    @Test
+    fun `a connection failure stops the picture timeout, so it is reported once`() {
+        val item = hdmi()
+        machine.play(item)
+        machine.onConnectionFailed(item.playbackId, "session failed")
+        idle(15_000)
+        assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun `reports about an input no longer shown are ignored`() {
+        val first = hdmi()
+        machine.play(first)
+        machine.onVideoAvailable(first.playbackId)
+        machine.play(hdmi("hdmi1"))
+        machine.onVideoUnavailable(first.playbackId, TvInputManager.VIDEO_UNAVAILABLE_REASON_UNKNOWN)
+        machine.onConnectionFailed(first.playbackId, "session failed")
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun `a picture lost before it ever came isn't reported as lost`() {
+        val item = hdmi()
+        machine.play(item)
+        machine.onVideoUnavailable(item.playbackId, TvInputManager.VIDEO_UNAVAILABLE_REASON_UNKNOWN)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun `a picture that comes back can be reported lost again`() {
+        val item = hdmi()
+        machine.play(item)
+        machine.onVideoAvailable(item.playbackId)
+        machine.onVideoUnavailable(item.playbackId, TvInputManager.VIDEO_UNAVAILABLE_REASON_UNKNOWN)
+        machine.onVideoAvailable(item.playbackId)
+        machine.onVideoUnavailable(item.playbackId, TvInputManager.VIDEO_UNAVAILABLE_REASON_UNKNOWN)
+        assertEquals(2, errors.size)
+    }
+
+    @Test
+    fun `switching to another input waits for its picture`() {
+        val first = hdmi()
+        machine.play(first)
+        machine.onVideoAvailable(first.playbackId)
+        val other = hdmi("hdmi1")
+        machine.play(other)
+        idle()
+        assertEquals(listOf(first.playbackId), shown)
+        idle(10_500)
+        assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun `the input's volume and framing reach what is shown`() {
+        val item = PlaybackItem.Input(inputId = "hdmi2", volume = 0.25f)
+        machine.play(item)
+        assertEquals(0.25f, machine.renderState!!.volume)
+        assertEquals(item.framing, machine.renderState!!.framing)
     }
 
     @Test
