@@ -56,6 +56,8 @@ internal class PlayerOrchestrator(
     private val largeGuard: LargeVideoGuard = LargeVideoGuard(LargeVideoGuard.UNLIMITED),
     /** Where the video engine reports frames and cuts, for measuring playback. */
     private val diagnostics: VideoProbe? = null,
+    /** Why a TV input can't be shown, or null if it can; tests replace the device's own list. */
+    inputCheck: ((String) -> String?)? = null,
 ) : PlayerLink {
     // What to undo if an engine fails to build; see part(). Declared before the engines.
     private val partReleases = ArrayList<() -> Unit>()
@@ -70,7 +72,7 @@ internal class PlayerOrchestrator(
     }
     val image = part({}) { ImageStateMachine(context, scope) }
     val web = part(WebStateMachine::release) { WebStateMachine(context, scope, webConfig) }
-    val input = part({}) { InputStateMachine(context) }
+    val input = part({}) { InputStateMachine(context, inputCheck) }
     val content = part({}) { ContentStateMachine() }
 
     /**
@@ -146,11 +148,6 @@ internal class PlayerOrchestrator(
     private var preparedPlaybackId: UUID? = null
 
     /**
-     * Whether the item with [playbackId] has been staged and can render. Returns false until the
-     * matching Prepare command has been processed, so a caller polling right after sending Prepare
-     * never sees the previous item's readiness. Main thread only.
-     */
-    /**
      * Another player has taken over from this one. It stops taking commands and stops what it
      * plays, so a player that stays composed (a stopped activity's, or one on a page out of view)
      * doesn't go on playing, with sound and decoders, beside the new one. What it reports from now
@@ -168,6 +165,11 @@ internal class PlayerOrchestrator(
     var stoodDown = false
         private set
 
+    /**
+     * Whether the item with [playbackId] has been staged and can render. Returns false until the
+     * matching Prepare command has been processed, so a caller polling right after sending Prepare
+     * never sees the previous item's readiness. Main thread only.
+     */
     override fun isReady(playbackId: UUID): Boolean =
         preparedPlaybackId == playbackId && isStagedReady(lastPreparedContent)
 
