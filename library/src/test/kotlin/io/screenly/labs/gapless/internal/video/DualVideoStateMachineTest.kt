@@ -97,6 +97,20 @@ class DualVideoStateMachineTest {
         otherEngines.forEach { it.release() }
     }
 
+    // --- The compositor ---
+
+    @Test
+    fun `a compositor that can't set up OpenGL leaves the player on TextureViews`() {
+        // Robolectric has no EGL display, as a device without OpenGL ES 2 wouldn't.
+        start(GaplessVideoConfig(compositor = true))
+        assertFalse(engine.drawsBeneath)
+        assertFalse(engine.renderState.surfaceView)
+        assertTrue(engine.renderState.viewA is TextureView)
+        val a = video("a")
+        playFirst(a)
+        assertTrue(errors.isEmpty())
+    }
+
     // --- Retries and classification ---
 
     @Test

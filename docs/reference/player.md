@@ -18,6 +18,7 @@ GaplessPlayer(
         surfaceView                         = true, // off by default; see "Video beside a web page"
         reuseDecoder                        = true, // off by default; see "Reusing one decoder"
         surfaceControlLayers                    = true, // off by default; see "SurfaceControl layers"
+        compositor                          = true, // off by default, experimental; see "The compositor"
     ),
     webConfig    = GaplessWebConfig(           // optional; shown with non-default values
         enableChromeDebugging  = true,         // enable for development builds

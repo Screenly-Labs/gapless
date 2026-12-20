@@ -24,6 +24,9 @@ internal class VideoProbe(private val sink: GaplessDiagnostics) {
     fun frameShown(releaseTimeNs: Long, shownNs: Long) =
         report("onVideoFrameShown") { sink.onVideoFrameShown(releaseTimeNs, shownNs) }
 
+    fun frameDrawn(releaseTimeNs: Long, frameTimeNs: Long) =
+        report("onVideoFrameDrawn") { sink.onVideoFrameDrawn(releaseTimeNs, frameTimeNs) }
+
     fun cut(playbackId: UUID, cut: Cut, reason: String? = null) =
         report("onVideoCut") { sink.onVideoCut(playbackId, GaplessDiagnostics.Cut.valueOf(cut.name), reason) }
 

@@ -53,6 +53,33 @@ After a hard cut on TextureView, the slot the outgoing clip left had its layout 
 
 `one_decoder_images_texture`, `mixed_texture` and `layouts_texture` didn't change. What's left on the TVs is the rest of the main thread's work in those first frames: swapping the views at the first frame, the app's reaction to `Started` (about 15 ms in the scenario app), and staging the next clip (about 18 ms, half of it Media3 setting the media and half opening its source). These come from a trace of the cut, taken with `adb shell atrace -t 15 -b 8192 -a <package> gfx view` while a scenario plays; a larger buffer fails on the T56 TVs for lack of memory.
 
+### The compositor: video drawn by a render thread of the library (#115, December 2026)
+
+A trace of the TextureView hard cuts left after the entry above put Media3's own calls at about 17 ms of main-thread time per staged clip on a T56 TV: `setMediaItem` 8 ms, `prepare` 4.7 ms, the two track-selection changes 3.6 ms. They landed just after an 18 ms Compose frame, and together the two made the next video frame late. Running the staging just after a frame was drawn, so it fit the gap between frames, brought frames lost at a hard cut on the two T56 TVs from 2.9 to 2.2 each, and changed nothing at seamless cuts. Moving the players off the main thread altogether would save the same 17 ms, but the rest of the loss is the swap at the first frame and the Compose frame around `Started`, which stay on the main thread either way.
+
+So the main thread was taken out of drawing video instead: `GaplessVideoConfig.compositor`. Each ExoPlayer draws into a `SurfaceTexture` of its own, and a render thread draws the shown slot's latest frame into one `SurfaceView` with OpenGL at every vsync. It reports each frame it draws the way the TextureView watch does, so the scenarios count frames the same way on both. Paired runs, compositor off and on alternating, two runs of two rounds each, frames lost per clip at the start / later in the clip:
+
+| Device | Scenario | TextureView | Compositor |
+| --- | --- | --- | --- |
+| T56 TV, first | `one_decoder_texture` | 2.50 / 0.14 | 0.86 / 0.18 |
+| | `mixed_texture` | 3.22 / 2.06 | 1.66 / 0.62 |
+| | `one_decoder_images_texture` | 1.50 / 0.94 | 0.94 / 0.19 |
+| | `high_fps_texture` | 9.40 / 10.60 | 5.85 / 3.10 |
+| T56 TV, second | `one_decoder_texture` | 2.68 / 0.21 | 0.79 / 0.11 |
+| | `mixed_texture` | 3.31 / 1.53 | 1.41 / 0.31 |
+| | `one_decoder_images_texture` | 1.62 / 1.00 | 0.62 / 0.31 |
+| | `high_fps_texture` | 9.15 / 6.20 | 4.75 / 3.00 |
+| Amlogic S4 stick | `one_decoder_texture` | 1.21 / 0 | 1.07 / 0 |
+| | `mixed_texture` | 1.75 / 0.59 | 1.44 / 0.28 |
+| | `high_fps_texture` | 6.29 / 3.67 | 5.00 / 1.00 |
+| MT8696 stick | `one_decoder_texture` | 1.00 / 0.14 | 0.93 / 0 |
+| | `mixed_texture` | 2.03 / 1.16 | 1.28 / 0.28 |
+| | `high_fps_texture` | 6.21 / 6.96 | 4.62 / 1.75 |
+
+Hard cuts were also 30 to 50 ms less late. All 14 `_compositor` scenarios then passed on the four devices, with no number worse than each device's published run; on the MT8696 stick `uhd_compositor` showed 4K at its full frame rate. A rotated player's `SurfaceView` is placed by the system at the turned box without being turned, so the renderer turns the picture and sizes the buffer to the box; left at the view's own shape, the two stretches cancel out but halve the detail across the screen. A frame counts as shown once it is drawn, on both paths; a recording would confirm the display showed it.
+
+Ten-minute soaks of the sample app's soak playlist on the MT8696 stick, each after a reboot, had no restarts, crashes, kills or errors on either path. Free memory went no lower than 487 MB on the compositor against 407 MB on TextureView, and the player's memory was about 5 MB higher at the median (115 MB against 111). Not covered yet: 4K on the Amlogic S4 stick, where a TextureView's frozen frame held most of a 4K decoder's memory (#103), since its display offers no mode above 1080p and its H.264 decoder declares only 1080p; and soaks of hours.
+
 ### reuseDecoder (#121)
 
 A clip encoded exactly like the one on screen is queued in the same player and plays on its decoder. Frames lost per clip on TextureView: 4.3 to 1.8 on the TCL, 1.0 to 0 on the Xiaomi. With clips encoded alike, the last frame isn't held past its time at all, and on a device that needs hard cuts the quarter-second freeze goes away. Off by default, since it only helps playlists encoded alike; [the signage guide](../signage/content.md#encode-every-clip-alike) recommends it with content encoded alike.

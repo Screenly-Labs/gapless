@@ -98,6 +98,9 @@ internal interface VideoSurfaces {
      */
     fun onPlayerHung(slot: Int) = Unit
 
+    /** The player is turned by [degrees] clockwise. Only a path that turns the picture itself cares. */
+    fun updateRotation(degrees: Int) = Unit
+
     /** The engine is gone, its players released. */
     fun release() = Unit
 }

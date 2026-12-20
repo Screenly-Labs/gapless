@@ -52,6 +52,7 @@ import io.screenly.labs.gapless.GaplessWebConfig
 import io.screenly.labs.gapless.GaplessDecoders
 import io.screenly.labs.gapless.GaplessPlayer
 import io.screenly.labs.gapless.GaplessRotation
+import io.screenly.labs.gapless.ExperimentalGaplessApi
 import io.screenly.labs.gapless.GaplessVideoConfig
 
 class PlayerActivity : ComponentActivity() {
@@ -69,6 +70,7 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_AUDIO_VOLUME = "audio_volume"
         const val EXTRA_SURFACE = "surface"
         const val EXTRA_SURFACE_CONTROL_LAYERS = "surfaceControlLayers"
+        const val EXTRA_COMPOSITOR = "compositor"
         const val EXTRA_RTSP_TCP = "rtspTcp"
         const val EXTRA_URL_MS = "urlMs"
         const val EXTRA_HOLD_MS = "holdMs"
@@ -285,8 +287,7 @@ class PlayerActivity : ComponentActivity() {
                             controllers.forEach { Player(it, Modifier.weight(1f).fillMaxHeight()) }
                         }
                     }
-                    // The library falls back to TextureView when the player is rotated.
-                    VideoPathLabel(controllers, surfaceView = videoConfig.surfaceView && rotation == GaplessRotation.Deg0)
+                    VideoPathLabel(controllers, videoPath(videoConfig, rotation))
                     if (showClock) DeviceClock()
                     Dim(dim)
                 }
@@ -336,6 +337,8 @@ class PlayerActivity : ComponentActivity() {
         surfaceView = intent.getBooleanExtra(EXTRA_SURFACE, false),
         // true, with surface: each player draws on a layer of its own (Fire TV Stick 4K).
         surfaceControlLayers = intent.getBooleanExtra(EXTRA_SURFACE_CONTROL_LAYERS, false),
+        // true: the library's own renderer draws video, rotated or not.
+        compositor = intent.getBooleanExtra(EXTRA_COMPOSITOR, false),
         // true: a file after a file plays on the same decoder when it can.
         reuseDecoder = intent.getBooleanExtra(EXTRA_REUSE, false),
         // maxBufferMs >= the clip length so ExoPlayer can preload the next clip across the
@@ -405,7 +408,7 @@ class PlayerActivity : ComponentActivity() {
                             )
                         }
                     }
-                    VideoPathLabel(runners.map { it.controller }, surfaceView = videoConfig.surfaceView)
+                    VideoPathLabel(runners.map { it.controller }, videoPath(videoConfig, GaplessRotation.Deg0))
                     if (showClock) SharedClock(sync, runner)
                     Dim(dim)
                 }
@@ -484,12 +487,20 @@ private fun Dim(alpha: Float) {
     if (alpha > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = alpha)))
 }
 
+/** The video path [config] gives a player turned by [rotation]: a rotated SurfaceView player falls back to TextureView. */
+@OptIn(ExperimentalGaplessApi::class)
+private fun videoPath(config: GaplessVideoConfig, rotation: GaplessRotation) = when {
+    config.compositor -> "Compositor"
+    config.surfaceView && rotation == GaplessRotation.Deg0 -> "SurfaceView"
+    else -> "TextureView"
+}
+
 /**
  * Which view video is drawn on, shown in the top right corner while a video is on screen in any
  * player, so a photo or a recording of the screen says which path it shows.
  */
 @Composable
-private fun VideoPathLabel(controllers: List<GaplessController>, surfaceView: Boolean) {
+private fun VideoPathLabel(controllers: List<GaplessController>, path: String) {
     var showingVideo = false
     for (controller in controllers) {
         val state by controller.currentState.collectAsState()
@@ -498,7 +509,7 @@ private fun VideoPathLabel(controllers: List<GaplessController>, surfaceView: Bo
     if (!showingVideo) return
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
         Text(
-            text = if (surfaceView) "SurfaceView" else "TextureView",
+            text = path,
             color = Color.White,
             fontSize = 24.sp,
             fontFamily = FontFamily.Monospace,

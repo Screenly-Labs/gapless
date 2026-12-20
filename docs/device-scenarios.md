@@ -38,6 +38,7 @@ The scenarios also run as ordinary instrumented tests (`./gradlew :devicetest:co
 | `mixed_surface_control`, `fast_surface_control`, `one_decoder_surface_control` | as `mixed`, `fast` and `one_decoder`, on SurfaceView with `surfaceControlLayers` | seamless, or hard with one decoder |
 | `high_fps_texture`, `high_fps_surface` | 60 fps H.264, HEVC and VP9, 50 fps H.264, and one 120 fps clip | seamless. Every clip has to play at its own speed; the 120 fps clip may be refused instead, if no decoder declares it. A clip showing less than 75% of the frames the display can show of it is noted in the report as more than the device manages, and doesn't fail the run. |
 | `fast_texture`, `fast_surface` | one-second clips back to back | seamless |
+| `same_compositor`, `mixed_compositor`, `high_fps_compositor`, `fast_compositor`, `one_decoder_compositor`, `synced_compositor` | as their `_surface` twins, with `compositor` | as their twins |
 | `content_texture`, `content_surface` | images and a page between videos | |
 | `app_content_texture`, `app_content_surface` | a clock drawn in Compose (`GaplessAsset.Content`) between videos, a page and an image | start each cut to the clock within 250 ms of when it was due |
 | `sound_texture`, `sound_surface` | clips with their sound on | |
@@ -72,6 +73,8 @@ The scenarios also run as ordinary instrumented tests (`./gradlew :devicetest:co
 | `players_reject_texture` | two players sharing one decoder | refuse the second player's clips with `DecoderLimitReached` |
 | `strip_texture`, `strip_surface` | video above a strip of pages and images in a second player | |
 | `rotated` | a player turned 90 degrees, asked for SurfaceViews | play on TextureViews |
+| `rotated_compositor` | a player turned 90 degrees, with `compositor`, which turns the picture itself | |
+| `players_compositor`, `strip_compositor`, `content_compositor`, `app_content_compositor`, `uhd_compositor`, `config_change_compositor`, `background_compositor` | as their `_surface` twins, with `compositor` | as their twins |
 | `layouts_texture` | four whole-screen layouts on two players changed together: what changes is staged with `prepareNext` and played with the same start time, and a player empty in the next layout is stopped then | keep the clip that stays in a layout playing, not restart it |
 
 ### Things done while playing
