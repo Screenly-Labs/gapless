@@ -72,6 +72,22 @@ On a MediaTek TV on Android 14 the layers cut as fast, but a decoder drawing on 
 
 Two traps the probes hit: a muted clip played with its audio track on waits about 185 ms for the audio output before its first frame moves (the engine turns the track off for muted clips), and a staged clip on a SurfaceView hidden only by alpha shows its first frame for the whole wait before its cut.
 
+### 4K on each video path, and two 4K decoders, on a 1.7 GB stick (December 2026)
+
+The Fire TV Stick 4K (MediaTek MT8696, 1.7 GB) played 4K clips back to back for 10 minutes per mode, from a fresh reboot, sampling memory every 20 seconds:
+
+| Mode | Clips | Cuts | Free memory | Low-memory kills |
+| --- | --- | --- | --- | --- |
+| TextureView, one 4K decoder, H.264 | 33 (stopped early) | hard | about 300 MB | 0 |
+| TextureView, one 4K decoder, 10-bit HEVC | 11 (stopped early) | hard, one stall | falling past 350 MB | 22 in a minute, 58 in the first try |
+| SurfaceView and `surfaceControlLayers`, one 4K decoder, 10-bit HEVC | 99 | hard, 268 ms late | about 436 MB | 0 |
+| The same, 8-bit HEVC | 99 | hard, 271 ms late | about 511 MB | 0 |
+| The same, two 4K decoders, 8-bit HEVC | 104 | seamless, 4 ms late | about 295 MB | 0 |
+
+TextureView draws every frame through the GPU into the app's window, and with 10-bit 4K that was more than the stick had: Android killed the launcher and the TV input service before the clip stalled. The same clip on SurfaceView left more memory free than H.264 on TextureView. A TV with 4.6 GB played the same 10-bit clip cleanly on both paths.
+
+Kept as advice, not as a library default: `GaplessProbe` suggests SurfaceView for any 4K content the device plays, and on Amazon devices with a MediaTek chip `surfaceControlLayers` with it. The library still draws on TextureView by default, since SurfaceView doesn't rotate and blinks on some TVs.
+
 ## Moved to the app
 
 These were built in the library and taken out, because they decide policy for the app. See [principles](principles.md).

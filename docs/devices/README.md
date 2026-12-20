@@ -38,7 +38,10 @@ Known issues:
 - Don't use SurfaceView on it without `surfaceControlLayers = true`. Each clip that plays on a SurfaceView loses 1 to 2 MB of video memory, and the memory stays lost after the app is stopped, until the device reboots. A 25-minute run with a cut every few seconds lost about 400 MB, and a longer one left the device killing apps for memory. The trigger is in Media3: a player whose decoder starts with no surface and is given a SurfaceView later, which is how the library stages the next clip on a SurfaceView. A plain player given its surface before it starts doesn't leak. `reuseDecoder` doesn't avoid it when the clips change format, since each new decoder is staged the same way. TextureView, the default, doesn't leak, and neither does SurfaceView with `surfaceControlLayers`, where no decoder changes surface; its cuts were also earlier than with the shared view (59 ms late at the median against 80). Reported as [androidx/media#3634](https://github.com/androidx/media/issues/3634); issue #148 tracks it here.
 - After the device has been up for a long time it can start playing with under 200 MB free, and Android then kills the app for memory. A reboot clears it. Recording the screen while playing has the same effect.
 - Its HEVC decoder throws when stopped after a clip beyond its capabilities was refused. The library releases it anyway; before that was fixed the decoder's release went unreported.
-- 4K wasn't checked: the display had no mode above 1080p, so the scenarios left the 4K clips out.
+- The scenarios leave 4K out, since its display has no mode above 1080p. Played by hand at 1080p, in 10-minute runs:
+  - 4K on TextureView ran the device out of memory with 10-bit HEVC: Android killed 58 other processes, the launcher among them, and the clip stalled. H.264 4K on TextureView played, with about 300 MB less free.
+  - On SurfaceView with `surfaceControlLayers`, 10-bit and 8-bit HEVC 4K both played cleanly, 8-bit needing about 75 MB less.
+  - Two 4K decoders (`maxLargeVideoDecoders = 2`) on SurfaceView with `surfaceControlLayers`, 8-bit HEVC: 104 cuts, all seamless, 4 ms late at the median, with free memory steady at about 295 MB, 215 MB less than with one. Not soaked for hours.
 
 ## Xiaomi TV Stick 4K
 
@@ -88,6 +91,7 @@ Known issues:
 - Video on TextureView next to busy pages on another layer stutters (about 370 stutters a minute in the two-layer pages scenario). SurfaceView isn't slowed down by pages.
 - About one frame is still lost after a hard cut on TextureView ([#115](https://github.com/Screenly-Labs/gapless/issues/115)).
 - 4K wasn't checked: the panel has no mode above 1080p.
+- Apps get a 1280x720 window on the 1080p panel, so video on TextureView is drawn at 720p. SurfaceView shows it at 1080p.
 
 ## X88 Mini 14
 

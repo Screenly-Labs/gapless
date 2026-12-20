@@ -61,7 +61,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6.4.1
 
       - name: Publish to GitHub Packages
-        run: ./gradlew :library:publishReleasePublicationToGitHubPackagesRepository
+        run: ./gradlew :library:publishReleasePublicationToGitHubPackagesRepository :probe:publishReleasePublicationToGitHubPackagesRepository
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -84,14 +84,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6.4.1
 
       - name: Build Central bundle
-        run: ./gradlew :library:publishReleasePublicationToCentralPortalBundleRepository
+        run: ./gradlew :library:publishReleasePublicationToCentralPortalBundleRepository :probe:publishReleasePublicationToCentralPortalBundleRepository
         env:
           GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
           GPG_SIGNING_PASSWORD: ${{ secrets.GPG_SIGNING_PASSWORD }}
 
       - name: Zip bundle
         run: |
-          cd library/build/central-bundle
+          cd build/central-bundle
           zip -r ../central-bundle.zip .
 
       - name: Upload to Sonatype Central Portal
@@ -99,7 +99,7 @@ jobs:
           curl --fail-with-body --request POST \
             --url "https://central.sonatype.com/api/v1/publisher/upload?publishingType=AUTOMATIC" \
             --user "${OSSRH_TOKEN_KEY}:${OSSRH_TOKEN_PASSWORD}" \
-            --form "bundle=@library/build/central-bundle.zip"
+            --form "bundle=@build/central-bundle.zip"
         env:
           OSSRH_TOKEN_KEY: ${{ secrets.OSSRH_TOKEN_KEY }}
           OSSRH_TOKEN_PASSWORD: ${{ secrets.OSSRH_TOKEN_PASSWORD }}
@@ -108,7 +108,9 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: aar
-          path: library/build/central-bundle/io/screenly/labs/gapless/${{ needs.verify.outputs.version }}/gapless-${{ needs.verify.outputs.version }}.aar
+          path: |
+            build/central-bundle/io/screenly/labs/gapless/${{ needs.verify.outputs.version }}/gapless-${{ needs.verify.outputs.version }}.aar
+            build/central-bundle/io/screenly/labs/gapless-probe/${{ needs.verify.outputs.version }}/gapless-probe-${{ needs.verify.outputs.version }}.aar
           if-no-files-found: error
 
   release:
@@ -130,7 +132,7 @@ jobs:
             --verify-tag \
             --title "$GITHUB_REF_NAME" \
             --generate-notes \
-            "gapless-${VERSION}.aar"
+            "gapless/${VERSION}/gapless-${VERSION}.aar" "gapless-probe/${VERSION}/gapless-probe-${VERSION}.aar"
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.verify.outputs.version }}

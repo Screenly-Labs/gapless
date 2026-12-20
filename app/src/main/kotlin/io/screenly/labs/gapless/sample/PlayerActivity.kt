@@ -41,6 +41,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.lifecycleScope
+import io.screenly.labs.gapless.probe.GaplessProbeOptions
+import io.screenly.labs.gapless.probe.GaplessProbe
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.mutableStateOf
 import io.screenly.labs.gapless.GaplessAsset
 import io.screenly.labs.gapless.GaplessController
 import io.screenly.labs.gapless.GaplessPlacement
@@ -90,6 +94,9 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_SERVER = "server"
         const val EXTRA_HEADER = "header"
         const val EXTRA_DIM = "dim"
+        const val EXTRA_PROBE = "probe"
+        const val EXTRA_PROBE_4K = "probe4k"
+        const val EXTRA_PROBE_TWO_LARGE = "probeTwoLarge"
         private const val DEFAULT_PLAYLIST = "mixed"
     }
 
@@ -120,6 +127,12 @@ class PlayerActivity : ComponentActivity() {
         }
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // --ez probe true runs GaplessProbe instead of playing, logs what it found and shows it.
+        // --ez probe4k true says the content has 4K; --ez probeTwoLarge false skips two 4K decoders.
+        if (intent.getBooleanExtra(EXTRA_PROBE, false)) {
+            showProbe()
+            return
+        }
         val powerManager = getSystemService(PowerManager::class.java)
         if (powerManager.isSustainedPerformanceModeSupported) {
             window.setSustainedPerformanceMode(true)
@@ -278,6 +291,28 @@ class PlayerActivity : ComponentActivity() {
                     Dim(dim)
                 }
             }
+        }
+    }
+
+    private fun showProbe() {
+        var text by mutableStateOf("Probing the decoders, display and memory...")
+        setContent {
+            MaterialTheme {
+                Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
+                    Text(text, color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 14.sp, modifier = Modifier.padding(32.dp))
+                }
+            }
+        }
+        lifecycleScope.launch {
+            val options = GaplessProbeOptions(
+                plays4K = intent.getBooleanExtra(EXTRA_PROBE_4K, false),
+                tryTwoLargeDecoders = intent.getBooleanExtra(EXTRA_PROBE_TWO_LARGE, true),
+            )
+            val began = SystemClock.elapsedRealtime()
+            val result = GaplessProbe.run(this@PlayerActivity, options)
+            val summary = result.summary() + "  took ${SystemClock.elapsedRealtime() - began} ms"
+            summary.lines().forEach { Log.i(TAG, it) }
+            text = summary
         }
     }
 

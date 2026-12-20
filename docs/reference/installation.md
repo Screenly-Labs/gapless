@@ -10,6 +10,16 @@ dependencies {
 
 Up to 0.2.0 the library was published as `io.github.514sid:gapless`. From 2026.11.0 it is `io.screenly.labs:gapless`, with [calendar versions](../../VERSIONING.md) like the other Screenly Labs projects. From 2026.12.0 the Kotlin package moved from `io.github._514sid.gapless` to `io.screenly.labs.gapless` (2026.11.0 still used the old package). When upgrading, change your imports along with the dependency.
 
+## The probe
+
+[`GaplessProbe`](probe.md), which measures a device and suggests a configuration for it, is a separate artifact, so apps that don't use it don't carry its test clips. Use the same version as the library:
+
+```kotlin
+dependencies {
+    implementation("io.screenly.labs:gapless-probe:2026.12.2")
+}
+```
+
 ## Other repositories
 
 ### GitHub Packages

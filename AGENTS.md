@@ -1,6 +1,6 @@
 # Notes for AI agents
 
-Gapless is an Android library (Kotlin, Jetpack Compose, Media3 ExoPlayer) for playing video, images and web pages back to back with no gap, for digital signage. `library/` is the library, `app/` the sample app, `devicetest/` the device scenarios, `samples/` the sample media and test scripts.
+Gapless is an Android library (Kotlin, Jetpack Compose, Media3 ExoPlayer) for playing video, images and web pages back to back with no gap, for digital signage. `library/` is the library, `probe/` the device probe (`GaplessProbe`, its own artifact), `app/` the sample app, `devicetest/` the device scenarios, `samples/` the sample media and test scripts.
 
 There are two guides, for two kinds of work.
 

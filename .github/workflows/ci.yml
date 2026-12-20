@@ -28,10 +28,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6.4.1
 
       - name: Unit tests
-        run: ./gradlew :library:testDebugUnitTest
+        run: ./gradlew :library:testDebugUnitTest :probe:testDebugUnitTest
 
       - name: Build library and sample app
-        run: ./gradlew :library:assembleDebug :app:assembleDebug
+        run: ./gradlew :library:assembleDebug :probe:assembleDebug :app:assembleDebug
 
       - name: Upload test reports
         if: failure()

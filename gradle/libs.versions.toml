@@ -49,6 +49,7 @@ robolectric                          = { group = "org.robolectric",            n
 robolectric-android-all              = { group = "org.robolectric",            name = "android-all-instrumented",       version.ref = "robolectric-android-all" }
 androidx-test-core                   = { group = "androidx.test",              name = "core",                           version.ref = "androidx-test-core" }
 mockk                                = { group = "io.mockk",                    name = "mockk",                          version.ref = "mockk"      }
+kotlinx-coroutines-android             = { group = "org.jetbrains.kotlinx",       name = "kotlinx-coroutines-android",        version.ref = "coroutines" }
 kotlinx-coroutines-test              = { group = "org.jetbrains.kotlinx",       name = "kotlinx-coroutines-test",        version.ref = "coroutines" }
 androidx-activity-compose            = { group = "androidx.activity", name = "activity-compose", version = "1.13.0" }
 androidx-compose-material3           = { group = "androidx.compose.material3", name = "material3" }

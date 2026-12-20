@@ -22,6 +22,7 @@ Layouts
 - Whole-layout changes with every player cut at the same moment.
 - See-through web pages and images over video, for lower thirds and overlays.
 - Decoder limits shared by every player on the screen, so a device with two decoders isn't asked for three.
+- A probe, in its own artifact, that measures how many decoders a device runs at once, whether it plays 4K and what its window shows, and suggests a configuration from it.
 
 In step and on time
 
@@ -43,7 +44,7 @@ dependencies {
 }
 ```
 
-The library was published as `io.github.514sid:gapless` up to 0.2.0. [Installation](docs/reference/installation.md) has the upgrade notes, and setup for GitHub Packages and JitPack.
+`io.screenly.labs:gapless-probe` adds [`GaplessProbe`](docs/reference/probe.md), which suggests a configuration for the device it runs on. The library was published as `io.github.514sid:gapless` up to 0.2.0. [Installation](docs/reference/installation.md) has the upgrade notes, and setup for GitHub Packages and JitPack.
 
 ## Quick start
 

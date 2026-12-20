@@ -15,6 +15,7 @@ What each part of the library does and how to use it. For advice on building a s
 | [Shuffle](shuffle.md) | Shuffling a playlist in the app, reshuffled every cycle |
 | [Background audio](audio.md) | Music and announcements on a channel of their own |
 | [Web pages](web.md) | Viewports, scripts, readiness, and HTML apps |
+| [Probing a device](probe.md) | `GaplessProbe`: measuring a device's decoders, display and memory, and the configuration it suggests |
 
 ## How it works
 
