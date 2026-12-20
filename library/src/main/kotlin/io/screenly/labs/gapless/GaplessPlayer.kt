@@ -93,8 +93,9 @@ private fun Player(
 ) {
     val decoders = sharedDecoders ?: remember { GaplessDecoders() }
     val probe = remember(diagnostics) { diagnostics?.let { VideoProbe(it) } }
-    // A SurfaceView can't be turned, so a rotated player draws on TextureViews.
-    val surfaceView = videoConfig.surfaceView && rotation == GaplessRotation.Deg0
+    // A SurfaceView can't be turned, so a rotated player draws on TextureViews. The compositor
+    // turns the picture itself.
+    val surfaceView = videoConfig.surfaceView && !videoConfig.compositor && rotation == GaplessRotation.Deg0
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 

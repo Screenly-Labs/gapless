@@ -24,9 +24,13 @@ class Scenarios {
     @Quick
     @Test fun same_surface() = check("same_surface")
 
+    @Test fun same_compositor() = check("same_compositor")
+
     @Test fun mixed_texture() = check("mixed_texture")
 
     @Test fun mixed_surface() = check("mixed_surface")
+
+    @Test fun mixed_compositor() = check("mixed_compositor")
 
 
     @Test fun mixed_surface_control() = check("mixed_surface_control")
@@ -40,14 +44,20 @@ class Scenarios {
 
     @Test fun high_fps_surface() = check("high_fps_surface")
 
+    @Test fun high_fps_compositor() = check("high_fps_compositor")
+
     @Test fun fast_texture() = check("fast_texture")
 
     @Test fun fast_surface() = check("fast_surface")
+
+    @Test fun fast_compositor() = check("fast_compositor")
 
     @Quick
     @Test fun content_texture() = check("content_texture")
 
     @Test fun content_surface() = check("content_surface")
+
+    @Test fun content_compositor() = check("content_compositor")
 
     @Test fun sound_texture() = check("sound_texture")
 
@@ -60,6 +70,8 @@ class Scenarios {
     @Test fun synced_texture() = check("synced_texture")
 
     @Test fun synced_surface() = check("synced_surface")
+
+    @Test fun synced_compositor() = check("synced_compositor")
 
     @Test fun synced_mixed_surface() = check("synced_mixed_surface")
 
@@ -85,11 +97,15 @@ class Scenarios {
 
     @Test fun one_decoder_surface() = check("one_decoder_surface")
 
+    @Test fun one_decoder_compositor() = check("one_decoder_compositor")
+
     @Test fun one_decoder_images_texture() = check("one_decoder_images_texture")
 
     @Test fun players_texture() = check("players_texture")
 
     @Test fun players_surface() = check("players_surface")
+
+    @Test fun players_compositor() = check("players_compositor")
 
     @Test fun page_video_under_texture() = check("page_video_under_texture")
 
@@ -103,17 +119,25 @@ class Scenarios {
 
     @Test fun strip_surface() = check("strip_surface")
 
+    @Test fun strip_compositor() = check("strip_compositor")
+
     @Test fun rotated() = check("rotated")
+
+    @Test fun rotated_compositor() = check("rotated_compositor")
 
     @Test fun app_content_texture() = check("app_content_texture")
 
     @Test fun app_content_surface() = check("app_content_surface")
+
+    @Test fun app_content_compositor() = check("app_content_compositor")
 
     @Test fun layouts_texture() = check("layouts_texture")
 
     @Test fun uhd_texture() = check("uhd_texture")
 
     @Test fun uhd_surface() = check("uhd_surface")
+
+    @Test fun uhd_compositor() = check("uhd_compositor")
 
 
     @Quick
@@ -135,9 +159,13 @@ class Scenarios {
 
     @Test fun config_change_surface() = check("config_change_surface")
 
+    @Test fun config_change_compositor() = check("config_change_compositor")
+
     @Test fun background_texture() = check("background_texture")
 
     @Test fun background_surface() = check("background_surface")
+
+    @Test fun background_compositor() = check("background_compositor")
 
     @Test fun recreate_texture() = check("recreate_texture")
 

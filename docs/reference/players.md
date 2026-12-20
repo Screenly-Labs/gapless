@@ -239,3 +239,50 @@ exist, so leave the option off on a device that blinks.
 On an Amlogic S4 stick (Android 11) its cuts were earlier than with the shared view too, 69 ms late at
 the median against 110. Try it on any other device before shipping it: watch some cuts for a blink, and run a soak to see free
 memory hold.
+
+### The compositor (experimental)
+
+`GaplessVideoConfig(compositor = true)` draws video with the library's own renderer. It's experimental,
+like [synced playback](sync.md): it passed every device scenario on the devices below, but it's new, and
+it may change or be removed in any release. Reading the option takes `@OptIn(ExperimentalGaplessApi::class)`;
+setting it doesn't, because Kotlin doesn't check constructor arguments. Each of the player's
+two ExoPlayers draws into a texture of its own, which it keeps for as long as it lives. A render thread
+of the library wakes at every refresh of the display, takes each texture's latest frame, and draws the
+one on screen into a single `SurfaceView` with OpenGL. A cut only changes which texture is drawn; a hard
+cut keeps drawing the outgoing clip's last frame until the incoming decoder has drawn.
+
+With `TextureView` the app's main thread draws every video frame, so anything else it does at that
+moment, a cut being staged, the app handling an event, a layout, costs frames. The compositor takes the
+main thread out of that. Paired runs on four devices, frames lost per clip at its start and later in
+it, `TextureView` against the compositor:
+
+| Device | Hard cuts | Seamless cuts | 60 fps |
+| --- | --- | --- | --- |
+| Android 14 TV, MediaTek T56 | 2.50 / 0.14 against 0.86 / 0.18 | 3.22 / 2.06 against 1.66 / 0.62 | 9.40 / 10.60 against 5.85 / 3.10 |
+| Android 14 TV, MediaTek T56, a second one | 2.68 / 0.21 against 0.79 / 0.11 | 3.31 / 1.53 against 1.41 / 0.31 | 9.15 / 6.20 against 4.75 / 3.00 |
+| Android 11 stick, Amlogic S4 | 1.21 / 0 against 1.07 / 0 | 1.75 / 0.59 against 1.44 / 0.28 | 6.29 / 3.67 against 5.00 / 1.00 |
+| Android 11 stick, MediaTek MT8696 | 1.00 / 0.14 against 0.93 / 0 | 2.03 / 1.16 against 1.28 / 0.28 | 6.21 / 6.96 against 4.62 / 1.75 |
+
+On the MT8696 stick 4K clips played at their full frame rate, where on `TextureView` they showed a
+quarter to two thirds of their frames.
+
+Pages, images, the app's own content and TV inputs are drawn as usual, as views in the window, so a
+page keeps its own frame rate and takes touch and key input as before. What it shares with
+`SurfaceView`:
+
+- Video sits beneath every view in the window. A page or image can be laid over a video, not the other
+  way round, and two players drawing this way must not overlap.
+- The picture isn't in screenshots taken from inside the app.
+- A cut between video and another kind of asset keeps the outgoing picture up until the new one is drawn.
+
+Where it differs:
+
+- A rotated player keeps using it. The renderer turns the picture, and its buffer takes the shape of the
+  turned box, so the picture keeps its full resolution.
+- Every frame is drawn once more by the GPU, at the size of the window. Like `TextureView`, it can't put
+  4K pixels on a screen whose window is 1080p; use `surfaceView` for that.
+- A decoder never changes surface, so the Fire TV Stick 4K's leak on `SurfaceView` doesn't apply. In a
+  ten-minute soak there, free memory held as well as on `TextureView`.
+
+Where OpenGL can't be set up, the player logs why and draws on `TextureView`. It takes the place of
+`surfaceView` when both are set.

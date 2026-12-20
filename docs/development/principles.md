@@ -35,4 +35,4 @@ Playback bugs live in the gap between what a decoder declares and what it does, 
 
 ## Keep the public API small
 
-`explicitApi()` is on, so everything public is declared public on purpose. Internal parts live under `internal/`. An experimental API needs `@OptIn(ExperimentalGaplessApi::class)` until it has settled; synced playback is one. The diagnostics hooks need `@OptIn(GaplessDiagnosticsApi::class)` because they expose the engine's inner timings.
+`explicitApi()` is on, so everything public is declared public on purpose. Internal parts live under `internal/`. An experimental API needs `@OptIn(ExperimentalGaplessApi::class)` until it has settled; synced playback and the compositor are two. The diagnostics hooks need `@OptIn(GaplessDiagnosticsApi::class)` because they expose the engine's inner timings.

@@ -90,6 +90,7 @@ data class Scenario(
         private val texture = GaplessVideoConfig()
         private val surface = GaplessVideoConfig(surfaceView = true)
         private val surfaceControl = GaplessVideoConfig(surfaceView = true, surfaceControlLayers = true)
+        private val compositor = GaplessVideoConfig(compositor = true)
 
         private fun playlist(
             vararg names: String,
@@ -403,17 +404,22 @@ data class Scenario(
             // Two decoders, the default: every cut between videos is seamless.
             Scenario("same_texture", texture, listOf(same()), videoCuts = seamless),
             Scenario("same_surface", surface, listOf(same()), videoCuts = seamless),
+            Scenario("same_compositor", compositor, listOf(same()), videoCuts = seamless),
             Scenario("mixed_texture", texture, listOf(mixed()), videoCuts = seamless, needs = setOf("hevc_1080p30", "vp9_1080p30")),
             Scenario("mixed_surface", surface, listOf(mixed()), videoCuts = seamless, needs = setOf("hevc_1080p30", "vp9_1080p30")),
+            Scenario("mixed_compositor", compositor, listOf(mixed()), videoCuts = seamless, needs = setOf("hevc_1080p30", "vp9_1080p30")),
             Scenario("mixed_surface_control", surfaceControl, listOf(mixed()), videoCuts = seamless, needs = setOf("hevc_1080p30", "vp9_1080p30")),
             Scenario("fast_surface_control", surfaceControl, listOf(fast()), videoCuts = seamless),
             Scenario("one_decoder_surface_control", surfaceControl, listOf(same()), maxVideoDecoders = 1, videoCuts = hard),
             Scenario("high_fps_texture", texture, listOf(highFrameRates()), videoCuts = seamless, failing = setOf("h264_1080p120"), needs = setOf("hevc_1080p60", "vp9_1080p60"), check = highFrameRatesHold, limits = highFrameRatesShown),
             Scenario("high_fps_surface", surface, listOf(highFrameRates()), videoCuts = seamless, failing = setOf("h264_1080p120"), needs = setOf("hevc_1080p60", "vp9_1080p60"), check = highFrameRatesHold, limits = highFrameRatesShown),
+            Scenario("high_fps_compositor", compositor, listOf(highFrameRates()), videoCuts = seamless, failing = setOf("h264_1080p120"), needs = setOf("hevc_1080p60", "vp9_1080p60"), check = highFrameRatesHold, limits = highFrameRatesShown),
             Scenario("fast_texture", texture, listOf(fast()), videoCuts = seamless),
             Scenario("fast_surface", surface, listOf(fast()), videoCuts = seamless),
+            Scenario("fast_compositor", compositor, listOf(fast()), videoCuts = seamless),
             Scenario("content_texture", texture, listOf(content()), needs = setOf("hevc_1080p30")),
             Scenario("content_surface", surface, listOf(content()), needs = setOf("hevc_1080p30")),
+            Scenario("content_compositor", compositor, listOf(content()), needs = setOf("hevc_1080p30")),
             Scenario("sound_texture", texture, listOf(sound()), needs = setOf("hevc_1080p30")),
             Scenario("sound_surface", surface, listOf(sound()), needs = setOf("hevc_1080p30")),
             // A play() with nothing staged: the clip loads at the cut.
@@ -423,6 +429,7 @@ data class Scenario(
             // Each clip played ahead of time with a start time, as screens in step do.
             Scenario("synced_texture", texture, listOf(same()), synced = true, videoCuts = seamless),
             Scenario("synced_surface", surface, listOf(same()), synced = true, videoCuts = seamless),
+            Scenario("synced_compositor", compositor, listOf(same()), synced = true, videoCuts = seamless),
             Scenario("synced_mixed_surface", surface, listOf(mixed()), synced = true, needs = setOf("hevc_1080p30", "vp9_1080p30")),
             Scenario("synced_reuse_texture", texture.copy(reuseDecoder = true), listOf(same()), synced = true, videoCuts = reused),
             // One decoder reused from clip to clip.
@@ -438,6 +445,7 @@ data class Scenario(
             // Hard cuts: one decoder for the player.
             Scenario("one_decoder_texture", texture, listOf(same()), maxVideoDecoders = 1, videoCuts = hard),
             Scenario("one_decoder_surface", surface, listOf(same()), maxVideoDecoders = 1, videoCuts = hard),
+            Scenario("one_decoder_compositor", compositor, listOf(same()), maxVideoDecoders = 1, videoCuts = hard),
             Scenario(
                 "one_decoder_images_texture", texture, maxVideoDecoders = 1,
                 players = listOf(playlist("h264_1080p30", "image_jpg", "h264_1080p30", "image_png", "hevc_1080p30", "h264_1080p30")),
@@ -446,6 +454,7 @@ data class Scenario(
             // Two players side by side, each with its own schedule.
             Scenario("players_texture", texture, sideBySide("h264_1080p30", "hevc_1080p30"), needs = setOf("hevc_1080p30")),
             Scenario("players_surface", surface, sideBySide("h264_1080p30", "hevc_1080p30"), needs = setOf("hevc_1080p30")),
+            Scenario("players_compositor", compositor, sideBySide("h264_1080p30", "hevc_1080p30"), needs = setOf("hevc_1080p30")),
             // A page's own video must stay beneath an image in the player above.
             Scenario("page_video_under_texture", texture, pageVideoUnderImage(), actions = screenshotsOverPage, check = imageStaysAbovePage),
             // Two players sharing two decoders: staged clips lose theirs to the other player and cut hard.
@@ -460,19 +469,27 @@ data class Scenario(
             // Video above a strip of pages and images in a second player.
             Scenario("strip_texture", texture, videoAndStrip(), needs = setOf("hevc_1080p30")),
             Scenario("strip_surface", surface, videoAndStrip(), needs = setOf("hevc_1080p30")),
+            Scenario("strip_compositor", compositor, videoAndStrip(), needs = setOf("hevc_1080p30")),
             // A rotated player, which plays on TextureViews even when SurfaceViews are asked for.
             Scenario(
                 "rotated", surface, listOf(playlist("h264_portrait", "h264_1080p30", "h264_portrait", "h264_1080p30")),
                 rotation = GaplessRotation.Deg90, videoCuts = seamless, check = drawnOnTextures,
             ),
+            // A rotated player on the compositor, which turns the picture itself.
+            Scenario(
+                "rotated_compositor", compositor, listOf(playlist("h264_portrait", "h264_1080p30", "h264_portrait", "h264_1080p30")),
+                rotation = GaplessRotation.Deg90, videoCuts = seamless,
+            ),
             // The app's own Compose UI as an asset, between clips, a page and an image.
             Scenario("app_content_texture", texture, listOf(appContent()), needs = setOf("hevc_1080p30"), check = appContentOnTime),
             Scenario("app_content_surface", surface, listOf(appContent()), needs = setOf("hevc_1080p30"), check = appContentOnTime),
+            Scenario("app_content_compositor", compositor, listOf(appContent()), needs = setOf("hevc_1080p30"), check = appContentOnTime),
             // Whole-screen layouts on two players, each change cut on both at one time.
             Scenario("layouts_texture", texture, emptyList(), steps = layouts(), needs = setOf("hevc_1080p30"), check = layoutKeepsClip),
             // Clips above 1080p.
             Scenario("uhd_texture", texture, listOf(uhd()), needs = setOf("hevc_2160p30", "h264_2160p30")),
             Scenario("uhd_surface", surface, listOf(uhd()), needs = setOf("hevc_2160p30", "h264_2160p30")),
+            Scenario("uhd_compositor", compositor, listOf(uhd()), needs = setOf("hevc_2160p30", "h264_2160p30")),
             Scenario("uhd_mixed_texture", texture, listOf(uhdMixed()), needs = setOf("hevc_2160p30", "h264_2160p30")),
             Scenario("uhd_pages_texture", texture, listOf(uhdPages()), needs = setOf("hevc_2160p30", "h264_2160p30")),
             Scenario("uhd_pages_surface", surface, listOf(uhdPages()), needs = setOf("hevc_2160p30", "h264_2160p30")),
@@ -488,9 +505,11 @@ data class Scenario(
             // Settings changed while playing: one applied in place, then one that rebuilds the players.
             Scenario("config_change_texture", texture, listOf(same()), actions = configChanges(texture)),
             Scenario("config_change_surface", surface, listOf(same()), actions = configChanges(surface)),
+            Scenario("config_change_compositor", compositor, listOf(same()), actions = configChanges(compositor)),
             // The app sent to the background and back, recreated, and told memory is low.
             Scenario("background_texture", texture, listOf(content()), needs = setOf("hevc_1080p30"), actions = listOf(9_000L to Action.Background(5_000))),
             Scenario("background_surface", surface, listOf(content()), needs = setOf("hevc_1080p30"), actions = listOf(9_000L to Action.Background(5_000))),
+            Scenario("background_compositor", compositor, listOf(content()), needs = setOf("hevc_1080p30"), actions = listOf(9_000L to Action.Background(5_000))),
             Scenario("recreate_texture", texture, listOf(content()), needs = setOf("hevc_1080p30"), actions = listOf(9_000L to Action.Recreate, 22_000L to Action.Recreate)),
             Scenario(
                 "trim_memory_texture", texture, listOf(content()), needs = setOf("hevc_1080p30"),

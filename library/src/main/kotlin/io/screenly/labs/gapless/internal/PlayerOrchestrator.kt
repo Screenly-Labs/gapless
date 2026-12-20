@@ -68,6 +68,9 @@ internal class PlayerOrchestrator(
     val video = part(DualVideoStateMachine::release) {
         DualVideoStateMachine(context, videoConfig, decoderBudget, surfaceView, largeGuard, diagnostics)
     }
+
+    /** Whether video is drawn beneath the window, on a SurfaceView of its own or the compositor's. */
+    private val videoBeneath = video.drawsBeneath
     val image = part({}) { ImageStateMachine(context, scope) }
     val web = part(WebStateMachine::release) { WebStateMachine(context, scope, webConfig) }
     val input = part({}) { InputStateMachine(context) }
@@ -304,6 +307,7 @@ internal class PlayerOrchestrator(
     /** How far the player is turned, in degrees clockwise, for the pages it loads. */
     fun updateRotation(degrees: Int) {
         rotation = degrees
+        video.updateRotation(degrees)
         web.pageRotation = degrees
     }
 
@@ -387,11 +391,11 @@ internal class PlayerOrchestrator(
             // Tuning takes most of a second; what the player showed stays until the picture comes.
             coverWith(previous)
             coverHandler.postDelayed(::uncover, INPUT_UNCOVER_TIMEOUT_MS)
-        } else if (surfaceView && activeContent == ActiveContent.VIDEO && previous != ActiveContent.NONE) {
+        } else if (videoBeneath && activeContent == ActiveContent.VIDEO && previous != ActiveContent.NONE) {
             coverWith(previous)
             coverHandler.postDelayed(::uncover, UNCOVER_TIMEOUT_MS)
         } else {
-            if (surfaceView && previous == ActiveContent.VIDEO) {
+            if (videoBeneath && previous == ActiveContent.VIDEO) {
                 videoHold = true
                 holdHandler.postDelayed(::endVideoHold, HOLD_TIMEOUT_MS)
             }

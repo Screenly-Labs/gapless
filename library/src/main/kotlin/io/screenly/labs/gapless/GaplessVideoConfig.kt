@@ -56,6 +56,20 @@ package io.screenly.labs.gapless
  * about 1 to 2 MB a clip. Turn this on for a device like that. On some devices it causes black
  * blinks at cuts: where a decoder that draws on a layer of its own takes the hardware video plane,
  * the plane closes at every other cut. Watch a few cuts on the device before shipping it.
+ * @param compositor Off by default, and experimental ([ExperimentalGaplessApi]): it may change or
+ * be removed in any release. Draw video with the library's own renderer: each of the
+ * player's two ExoPlayers draws into a texture of its own, and a render thread of the library
+ * draws the clip on screen into one `SurfaceView` with OpenGL, once a refresh. With `TextureView`
+ * the app's main thread draws every video frame, so any work there, the app's included, costs
+ * frames; here the main thread has no part in them, and a cut only changes which texture is drawn.
+ * On the TVs and sticks tested it lost fewer frames than `TextureView` everywhere, about a third as
+ * many at a hard cut on a TV. Like [surfaceView], video sits beneath every view in the window: an
+ * image or page stacked over it covers it, and two players drawing this way must not overlap.
+ * Unlike it, a rotated player keeps using it, turned by the renderer, and a hard cut holds the
+ * outgoing clip's last frame. Pages and images are drawn as usual. Every frame is drawn once more
+ * by the GPU, at the size of the window, as with `TextureView`; video isn't in screenshots taken
+ * from inside the app. Where OpenGL can't be set up the player draws on `TextureView`, and logs
+ * why. Takes the place of [surfaceView] when both are set.
  * @param reuseDecoder Off by default. A video file that follows another video file in the player, with
  * the same codec, profile, colour, size and frame rate, and unless muted the same audio codec,
  * sample rate and channels, is queued behind it in the same player and plays on the same decoders.
@@ -81,6 +95,8 @@ public data class GaplessVideoConfig(
     val playBeyondDecoderCapabilities: Boolean = false,
     val reuseDecoder: Boolean = false,
     val surfaceControlLayers: Boolean = false,
+    @property:ExperimentalGaplessApi
+    val compositor: Boolean = false,
 ) {
     init {
         // Media3's DefaultLoadControl throws on these while the player is built, inside

@@ -214,6 +214,12 @@ internal class DualVideoStateMachine(
 
     private val surfaces: VideoSurfaces =
         when {
+            config.compositor -> try {
+                GlCompositor(context, diagnostics?.let { d -> { r: Long, f: Long -> d.frameDrawn(r, f) } })
+            } catch (e: RuntimeException) {
+                Log.w(VIDEO_TAG, "The compositor couldn't set up OpenGL; this player draws video on TextureViews", e)
+                TextureSurfaces(context)
+            }
             // Said once per player built: an app that set it for a device whose SurfaceView loses
             // memory at every move would otherwise go on losing it, unaware.
             config.surfaceControlLayers && !surfaceView -> {
@@ -365,6 +371,12 @@ internal class DualVideoStateMachine(
         if (state[currentSlot].deferred || pendingFlip != -1) return null
         return item.playbackId to players[currentSlot].currentPosition
     }
+
+    /** Whether video is drawn beneath the window: on a SurfaceView, the compositor's included. */
+    val drawsBeneath: Boolean get() = surfaces.shared
+
+    /** How far the player is turned, in degrees clockwise. */
+    fun updateRotation(degrees: Int) = surfaces.updateRotation(degrees)
 
     /**
      * Takes the settings of [config] that apply without new players; see
@@ -1709,6 +1721,7 @@ internal class DualVideoStateMachine(
     private class EngineLink(@Volatile var engine: DualVideoStateMachine?)
 
     private companion object {
+
         /** Media3's release timeout is 500 ms; a release this long ran into it. */
         const val HUNG_RELEASE_MS = 450L
 

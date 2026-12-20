@@ -2,9 +2,9 @@
 
 Most players need only the defaults. This page is for when they aren't enough: a device that can't run two decoders, video beside busy pages, 4K, or several players of video. The options themselves are described on the reference's [`GaplessPlayer`](../reference/player.md) page, and the decoder limits under [sharing video decoders](../reference/players.md#sharing-video-decoders).
 
-## TextureView or SurfaceView
+## TextureView, SurfaceView or the compositor
 
-Video draws on a `TextureView` by default, and `surfaceView = true` switches it to a `SurfaceView`.
+Video draws on a `TextureView` by default. `surfaceView = true` switches it to a `SurfaceView`, and `compositor = true` to the library's own renderer, described below.
 
 On every device we've measured, TextureView cuts land closer to their time:
 
@@ -29,6 +29,12 @@ What SurfaceView costs:
 - On a Fire TV Stick 4K it leaks video memory, 1 to 2 MB a clip, held until the device reboots ([androidx/media#3634](https://github.com/androidx/media/issues/3634)). Use TextureView there, or add `surfaceControlLayers = true`, which gives each decoder a surface of its own that it never leaves.
 
 If a device loses free memory on SurfaceView that a reboot only brings back, try `surfaceControlLayers = true` before giving up on SurfaceView. It needs Android 10 and an unrotated player; where it can't apply, the player logs that it's unused. It fixes the leak on the Fire TV Stick 4K, but on some devices it causes black blinks at cuts, so it's an option per device, not a default. Watch a few cuts and run a soak with it on the device you ship.
+
+### The compositor (experimental)
+
+`compositor = true` has each decoder draw into a texture and a render thread of the library draw the clip on screen into one `SurfaceView`, once a refresh. The main thread, which draws every `TextureView` frame, has no part in it. On every device tested it lost fewer frames than `TextureView`: on the T56 TVs, about a third as many at a hard cut and half as many at a seamless one, and in 60 fps clips a third as many later in the clip. Cuts land as close to their time as with `TextureView`. The numbers per device are on the [reference page](../reference/players.md#the-compositor-experimental).
+
+Use it where `TextureView` would otherwise be the choice and the device loses frames at cuts, which slow TVs do, and for rotated players, which can't use `SurfaceView`. It has `SurfaceView`'s limits on layering and screenshots: video sits beneath the window, so it can't be laid over a page or image, and in-app screenshots show it black. It doesn't put 4K pixels on a screen whose window is 1080p; that still takes `surfaceView`. It's experimental: it may change or be removed in any release, and it hasn't run for hours on any device yet. Watch a few cuts and run a soak on the device you ship before relying on it.
 
 ## Screens in step
 
