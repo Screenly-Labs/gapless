@@ -138,6 +138,15 @@ internal class DualVideoStateMachine(
 
         /** A crash on the playback thread has been posted to the main thread and not yet handled. */
         val crashPending = AtomicBoolean(false)
+
+        /**
+         * The slot's player was released with no new one, because building it failed (out of
+         * memory or threads, most likely). The next clip loaded here tries again.
+         */
+        var playerDead = false
+
+        /** What the slot's player's listeners reach the engine through; see [buildPlayer]. */
+        var link: EngineLink? = null
     }
 
     private val state = arrayOf(SlotState(), SlotState())
@@ -279,21 +288,12 @@ internal class DualVideoStateMachine(
         return thread
     }
 
-    /**
-     * Slots whose player is released with no new one, because building it failed (out of memory
-     * or threads, most likely). The next clip loaded there tries again.
-     */
-    private val playerDead = BooleanArray(2)
-
-    /** What each slot's player's listeners reach the engine through; see [buildPlayer]. */
-    private val links = arrayOfNulls<EngineLink>(2)
-
     // Both or neither: a second player that fails to build (out of memory or threads) would leave
     // the first one, and both started threads, running with nothing to release them.
     private val players = try {
         arrayOf(buildPlayer(0), buildPlayer(1))
     } catch (e: Throwable) {
-        links.forEach { it?.engine = null }
+        state.forEach { it.link?.engine = null }
         runCatching { surfaces.release() }
         playbackThreads.forEach { it.quit() }
         throw e
@@ -491,7 +491,7 @@ internal class DualVideoStateMachine(
      * With [probe] it is only opened, with its tracks off, so its formats can be read.
      */
     private fun load(slot: Int, item: PlaybackItem.Video, probe: Boolean = false) {
-        if (playerDead[slot] && !rebuildDeadPlayer(slot)) {
+        if (state[slot].playerDead && !rebuildDeadPlayer(slot)) {
             resetSlot(slot, item)
             fail(slot, "No player could be built for this clip")
             return
@@ -1185,7 +1185,7 @@ internal class DualVideoStateMachine(
             p.release()
             // A player that hung keeps its listeners for good, so they mustn't reach this engine.
             // One that released normally still reports its decoder closing, a moment from now.
-            if (SystemClock.elapsedRealtime() - started >= HUNG_RELEASE_MS) links[slot]?.engine = null
+            if (SystemClock.elapsedRealtime() - started >= HUNG_RELEASE_MS) state[slot].link?.engine = null
         }
         surfaces.release()
         playbackThreads.forEach { it.quit() }
@@ -1468,7 +1468,7 @@ internal class DualVideoStateMachine(
             replacePlayer(slot, newThread = true)
         } catch (e: Throwable) {
             // Run from a Handler: out of memory or threads here would end the app.
-            playerDead[slot] = true
+            state[slot].playerDead = true
             Log.e(VIDEO_TAG, "Slot $slot: building a new player failed", e)
             fail(slot, "The player couldn't be rebuilt: $e")
             return
@@ -1489,7 +1489,7 @@ internal class DualVideoStateMachine(
      */
     private fun onPlayerHung(slot: Int) {
         surfaces.onPlayerHung(slot)
-        links[slot]?.engine = null
+        state[slot].link?.engine = null
         val abandoned = abandonedCodecs.incrementAndGet()
         val message = "A video codec hung and was abandoned; $abandoned since the app started. " +
             "Each one keeps a hardware decoder until the app restarts."
@@ -1546,7 +1546,7 @@ internal class DualVideoStateMachine(
         } catch (e: Throwable) {
             // Out of memory, most likely, which is often what crashed the thread. The clip fails
             // all the same, and the next one loaded here builds the player again.
-            playerDead[slot] = true
+            state[slot].playerDead = true
             Log.e(VIDEO_TAG, "Slot $slot: building a new player failed", e)
         }
         fail(slot, message)
@@ -1617,7 +1617,7 @@ internal class DualVideoStateMachine(
         }
         return buildPlayer(slot).also {
             players[slot] = it
-            playerDead[slot] = false
+            state[slot].playerDead = false
             surfaces.onPlayerBuilt(slot, it)
         }
     }
@@ -1636,7 +1636,7 @@ internal class DualVideoStateMachine(
         // them on a playback thread that will never end, and through the engine they would keep
         // the activity, its views and the other player alive with it.
         val link = EngineLink(this)
-        links[slot] = link
+        state[slot].link = link
         return createExoPlayer(context, config, { link.engine?.state?.get(slot)?.requestHeaders.orEmpty() }, playbackThreads[slot].looper)
             .apply {
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
