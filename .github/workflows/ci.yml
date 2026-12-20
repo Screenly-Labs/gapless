@@ -30,8 +30,8 @@ jobs:
       - name: Unit tests
         run: ./gradlew :library:testDebugUnitTest :probe:testDebugUnitTest
 
-      - name: Build library and sample app
-        run: ./gradlew :library:assembleDebug :probe:assembleDebug :app:assembleDebug
+      - name: Build library, sample app and device scenarios
+        run: ./gradlew :library:assembleDebug :probe:assembleDebug :app:assembleDebug :devicetest:assembleDebug :devicetest:assembleDebugAndroidTest
 
       - name: Upload test reports
         if: failure()

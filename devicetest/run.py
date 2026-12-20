@@ -109,19 +109,12 @@ def install():
 
 def run_scenarios(args):
     """Runs the instrumentation, printing each scenario's outcome, and returns {name: status}."""
-    cmd = ["shell", "am", "instrument", "-w", "-r"]
+    cmd = ["shell", "am", "instrument", "-w", "-r", "-e", "class", TEST_CLASS]
     if args.only:
-        # A name with no test method would be skipped by the runner without a word.
-        tests_file = os.path.join(ROOT, "devicetest/src/androidTest/kotlin/io/screenly/labs/gapless/devicetest/Scenarios.kt")
-        known = set(re.findall(r"@Test fun (\w+)\(", open(tests_file).read()))
-        unknown = [n for n in args.only.split(",") if n not in known]
-        if unknown:
-            sys.exit(f"no scenario test named {', '.join(unknown)}: add it to Scenarios.kt")
-        cmd += ["-e", "class", ",".join(f"{TEST_CLASS}#{n}" for n in args.only.split(","))]
-    else:
-        cmd += ["-e", "class", TEST_CLASS]
-        if args.quick:
-            cmd += ["-e", "annotation", f"{PACKAGE}.Quick"]
+        # The test app checks the names, and fails at once on one it doesn't have.
+        cmd += ["-e", "scenarios", args.only]
+    elif args.quick:
+        cmd += ["-e", "quick", "true"]
     if args.risky:
         cmd += ["-e", "risky", "true"]
     if args.dim:
@@ -135,7 +128,11 @@ def run_scenarios(args):
     for line in proc.stdout:
         line = line.rstrip("\n")
         if line.startswith("INSTRUMENTATION_STATUS: test="):
+            # One test runs per scenario, named scenario[<name>].
             test = line.split("=", 1)[1]
+            match = re.fullmatch(r"scenario\[(\w+)\]", test)
+            if match:
+                test = match.group(1)
         elif line.startswith("INSTRUMENTATION_STATUS: stack="):
             stack = [line.split("=", 1)[1]]
         elif stack and not line.startswith("INSTRUMENTATION_"):
@@ -147,6 +144,10 @@ def run_scenarios(args):
                 stack = []
             else:
                 status = {0: "passed", -2: "failed", -3: "skipped", -4: "skipped"}.get(code, "error")
+                if test == "initializationError":
+                    # The scenario list itself failed, as it does for a name it doesn't have.
+                    proc.kill()
+                    sys.exit(f"the scenarios didn't start: {stack[0] if stack else 'no message'}")
                 statuses[test] = status
                 if stack:
                     messages[test] = stack[0]

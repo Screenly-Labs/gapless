@@ -161,7 +161,7 @@ A run on a device with no baseline on that computer is compared with its model's
 
 ## Adding a scenario
 
-Add it to `Scenario.all` in `devicetest/src/androidTest/.../Scenario.kt`, and a test method of the same name to `Scenarios.kt`, marked `@Quick` if it belongs in the quick run. A scenario is a list of assets per player (`Media.asset(name, n)`) or a list of layouts, a `GaplessVideoConfig`, and optionally:
+Add it to `Scenario.all` in `devicetest/src/androidTest/.../Scenario.kt`; the test runs once for every scenario there, so nothing else needs adding. To play it on several video paths, declare it once with the name's first part and add `.on(T, S, C)` (TextureView, SurfaceView, compositor, and `SC` for SurfaceControl layers): that gives `name_texture`, `name_surface` and `name_compositor`, each with its path's config. Set `quick = true`, or `quick = setOf(...)` on `.on`, if it belongs in the quick run. A scenario is a list of assets per player (`Media.asset(name, n)`) or a list of layouts, a `GaplessVideoConfig`, and optionally:
 
 - how far through each clip the next is played, or start times as synced screens give
 - actions at set times: a config change, the background, a recreation, low memory
