@@ -1847,6 +1847,20 @@ class DualVideoStateMachineTest {
     }
 
     @Test
+    fun `on TextureViews a staged clip on a timeline runs at the cut, without waiting for the draw`() {
+        start()
+        playFirst(video("a"))
+        val b = video("b")
+        b.timeline = VideoTimeline(clock, 0L)
+        engine.prepare(b)
+        val pb = playerOf(b)
+
+        engine.play(b)
+
+        assertTrue("its clock belongs to the shared timeline", pb.mock.playWhenReady)
+    }
+
+    @Test
     fun `a staged clip reaching its end is not reported`() {
         start()
         val a = video("a")

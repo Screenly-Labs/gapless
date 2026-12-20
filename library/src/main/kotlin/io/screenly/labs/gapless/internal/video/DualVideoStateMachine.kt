@@ -707,12 +707,16 @@ internal class DualVideoStateMachine(
             // that no draw picked up: it went from its first frame to its fourth. It waits on its
             // first frame until the swap is drawn, then runs. On a SurfaceView the wait is none and
             // this runs at once, so it comes after currentSlot is set.
+            // A clip on a timeline runs at once too: its position belongs to the shared clock, so
+            // frames due before the swap is drawn are skipped, as on any screen showing it on
+            // time. Held, it started 60 to 140 ms late against images, pages and other screens.
             val generation = state[target].generation
-            surfaces.afterNextDraw {
+            val run = {
                 if (!released && state[target].generation == generation && target == currentSlot) {
                     players[target].playWhenReady = true
                 }
             }
+            if (item.timeline != null) run() else surfaces.afterNextDraw(run)
         }
         watchdog.reset()
         watchdog.start()
