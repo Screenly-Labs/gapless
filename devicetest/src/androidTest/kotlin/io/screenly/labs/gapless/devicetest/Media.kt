@@ -100,6 +100,7 @@ object Media {
         // the library's first check of the page on screen, 30 s in.
         "page_hangs_on_screen" to Sample("${PAGES}hangs_on_screen.html", Kind.Web, "text/html", durationMs = 45_000),
         "page_busy_on_screen" to Sample("${PAGES}busy_on_screen.html", Kind.Web, "text/html", durationMs = 40_000),
+        "page_busy_loading" to Sample("${PAGES}busy_loading.html", Kind.Web, "text/html", durationMs = 8_000),
         // Loading this kills the page's renderer.
         "page_crash" to Sample("chrome://crash", Kind.Web, "text/html", durationMs = 4_000),
         "broken_garbage" to video("broken_garbage_mp4.mp4", "video/mp4", 1920, 1080, 30),

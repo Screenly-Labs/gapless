@@ -487,7 +487,7 @@ internal class WebStateMachine(
     /**
      * Checks now and then that the renderer of the page on screen still runs scripts. One that
      * hangs while a page shows would otherwise freeze it with no error for as long as it stays up,
-     * and grow until the system kills it. A busy page is given a second check before it counts.
+     * and grow until the system kills it.
      */
     private fun watchForHang() {
         hangWatch?.cancel()
@@ -496,7 +496,7 @@ internal class WebStateMachine(
                 delay(HANG_CHECK_INTERVAL_MS)
                 val slot = active
                 val view = shownView ?: continue
-                if (isRefreshing || slot.view !== view || respondsToScript(view)) continue
+                if (isRefreshing || slot.view !== view) continue
                 if (!rendererAlive(slot)) break
             }
         }
@@ -508,10 +508,16 @@ internal class WebStateMachine(
      * doesn't is hung: on a TV in a soak test one stopped painting every page for hours while it
      * grew past 500 MB, until the system killed it. It is killed, both slots start on a fresh one,
      * and the loss is dealt with here; see [onRendererLost]. Returns whether the renderer answers.
+     *
+     * A page whose scripts keep the renderer busy, such as a heavy page still loading, misses an
+     * answer as a hung one does, and so does the page on screen: the slots share one renderer and
+     * its main thread. Killing it would blank the page on screen every time the busy page played,
+     * so a renderer gets a second check before it counts as hung.
      */
     private suspend fun rendererAlive(slot: WebSlot): Boolean {
         val view = slot.view ?: return true
         if (respondsToScript(view)) return true
+        if (slot.view === view && respondsToScript(view)) return true
         // Checked again: the renderer may have died and been replaced while the script was pending.
         if (slot.view === view) restartRenderer(view)
         onRendererLost()

@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"></head>
+<body style="background:#430;color:#fff;font:8vh monospace">BUSY FOR 13.5 S WHILE IT LOADS<div id="t"></div>
+<script>
+  // Staged when the 4 s page before it starts, so busy until about 9.5 s after its cut is due.
+  // The library waits 5 s for a paint, then asks the renderer for an answer twice, 3 s each:
+  // the first goes unanswered, the second is answered. Only a renderer that misses both is hung.
+  for (var end = Date.now() + 13500; Date.now() < end;) {}
+  setInterval(function () { document.getElementById('t').textContent = Date.now(); }, 100);
+</script>
+</body></html>
