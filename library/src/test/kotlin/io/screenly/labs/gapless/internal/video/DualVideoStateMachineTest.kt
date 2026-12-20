@@ -1009,6 +1009,25 @@ class DualVideoStateMachineTest {
     }
 
     @Test
+    fun `on TextureViews the slot a hard cut empties keeps its layout until the next clip is staged`() {
+        start(budget = DecoderBudget(1))
+        val size = ContentSize(1920f, 1080f)
+        playFirst(video("a", size = size))
+        val b = video("b", size = size)
+        engine.prepare(b)
+        engine.play(b)
+        playerOf(b).firstFrame()
+        val hidden = 1 - engine.renderState.activeSlot
+        assertEquals("the emptied slot keeps the old clip's layout", size, sizeOf(hidden))
+
+        // A clip of the same shape staged there changes nothing, so the player isn't laid out
+        // again while the new clip's first frames come in.
+        val before = engine.renderState
+        engine.prepare(video("c", size = size))
+        assertEquals(before, engine.renderState)
+    }
+
+    @Test
     fun `on TextureViews a hard cut that never draws leaves the frozen frame on its view`() {
         start(budget = DecoderBudget(1))
         val a = video("a")
@@ -2484,6 +2503,8 @@ class DualVideoStateMachineTest {
     }
 
     private fun shownSize() = if (engine.renderState.activeSlot == 0) engine.renderState.sizeA else engine.renderState.sizeB
+
+    private fun sizeOf(slot: Int) = if (slot == 0) engine.renderState.sizeA else engine.renderState.sizeB
 
     private fun framingOf(slot: Int) = if (slot == 0) engine.renderState.framingA else engine.renderState.framingB
 

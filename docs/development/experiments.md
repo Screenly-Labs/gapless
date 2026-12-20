@@ -40,6 +40,19 @@ Waiting for the old decoder to be released before opening the new one, even by 4
 
 After a hard cut, the app's reaction to `Started` (preparing the next clip, logging, redrawing) held off the TextureView's next draws, and the frames that arrived meanwhile were never shown. Reporting `Started` once three frames are shown, or after 250 ms, cut the frames lost from 3 to 5 to 0 to 2. Deferring only the next clip's preparation helped less, since it doesn't cover what else an app does on `Started`.
 
+### An emptied slot keeps its layout (#115, December 2026)
+
+After a hard cut on TextureView, the slot the outgoing clip left had its layout cleared at the new clip's first frame, and set again when the next clip was staged there a few frames later. Both times the hidden view was laid out again, in the new clip's first quarter second, and a TextureView takes no new frame while the main thread does that. The slot now keeps its layout until a clip is staged there, and a clip of the same shape changes nothing. Frames lost in a clip's first half second, `one_decoder_texture`, two rounds each:
+
+| Device | Before | After |
+| --- | --- | --- |
+| T56 TV, first | 4.4 | 2.8 |
+| T56 TV, second | 3.4 | 2.5 |
+| Amlogic S4 stick | 1.9 | 1.2 |
+| MT8696 stick | 1.4 | 1.3 |
+
+`one_decoder_images_texture`, `mixed_texture` and `layouts_texture` didn't change. What's left on the TVs is the rest of the main thread's work in those first frames: swapping the views at the first frame, the app's reaction to `Started` (about 15 ms in the scenario app), and staging the next clip (about 18 ms, half of it Media3 setting the media and half opening its source). These come from a trace of the cut, taken with `adb shell atrace -t 15 -b 8192 -a <package> gfx view` while a scenario plays; a larger buffer fails on the T56 TVs for lack of memory.
+
 ### reuseDecoder (#121)
 
 A clip encoded exactly like the one on screen is queued in the same player and plays on its decoder. Frames lost per clip on TextureView: 4.3 to 1.8 on the TCL, 1.0 to 0 on the Xiaomi. With clips encoded alike, the last frame isn't held past its time at all, and on a device that needs hard cuts the quarter-second freeze goes away. Off by default, since it only helps playlists encoded alike; [the signage guide](../signage/content.md#encode-every-clip-alike) recommends it with content encoded alike.
@@ -206,6 +219,12 @@ The display delay couldn't be judged. `samples/sync/compare.py` works from what 
 Dropped: the lead for video, and the display delay. Kept: the hold for every kind of asset, the lead for images, pages and other assets that aren't video, and calling `play` a few hundred milliseconds ahead.
 
 Later moved out of the library. The lead was a decision the library made by itself from what it had seen, so it now reports each cut's latency in `Started.cutLatencyMs` and the app asks for an image or page that much early. The sample's sync runner learns the lead the same way the library did. On the two TCL TVs, mixed playlist, 150 s: images 2 to 4 ms late and pages 8 to 10 ms late at the median, against 3 ms and 5 to 7 ms with the lead in the library and 12 to 16 ms with none. The TVs stayed within a frame of each other on all 30 slots.
+
+### Holding a hard cut's first frame one more refresh, and staging the next clip later (#115, December 2026)
+
+Issue #115 suggested holding the incoming clip on its first frame for one more refresh before running it. On a T56 TV, frames lost in a clip's first half second went from 4.4 to 3.5 in `one_decoder_texture` and from 2.9 to 3.1 in `one_decoder_images_texture`: within the TV's noise. Dropped.
+
+Staging the next clip 600 ms after `Started` instead of at once cut the frames lost at the start from 3.5 to 0.9, but frames not shown later in the clip went from 0.2 to 2.9: the work only moved. On TextureView the cost of staging a clip is what matters, not when it happens.
 
 ### Green frames at hard cuts (#131)
 

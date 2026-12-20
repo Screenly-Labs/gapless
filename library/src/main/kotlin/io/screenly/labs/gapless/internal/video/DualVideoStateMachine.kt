@@ -978,9 +978,14 @@ internal class DualVideoStateMachine(
         surfaces.settle(slot)
         syncViews()
         // The slot just hidden was frozen on the old clip's frame; it may since have been given
-        // the next item, whose own declared ratio applies.
-        setSize(other, state[other].item?.sizeHint)
-        setFraming(other, state[other].item?.framing)
+        // the next item, whose own declared ratio applies. An empty one keeps its layout until a
+        // clip is staged there: cleared now and set again then, the hidden view was laid out
+        // twice in the new clip's first quarter second, and a TextureView takes no new frame while
+        // the main thread does that. On a slow TV the clip lost two or three frames to it.
+        state[other].item?.let { next ->
+            setSize(other, next.sizeHint)
+            setFraming(other, next.framing)
+        }
     }
 
     private fun onPlaybackStateChanged(slot: Int, playbackState: Int) {
