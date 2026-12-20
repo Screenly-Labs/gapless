@@ -206,6 +206,23 @@ data class Scenario(
             }
         }
 
+        /**
+         * The page that keeps the renderer busy while it loads misses the first answer but not the
+         * second, so it's never reported, and starts once it answers: late, which is why it is in
+         * the scenario's failing set. The page after it is cut to on time.
+         */
+        private val busyLoadIsLeftAlone: (Analysis) -> List<String> = { a ->
+            val page = "page_busy_loading"
+            val shown = a.events.filterIsInstance<GaplessEvent.Started>().firstOrNull { it.asset.id.startsWith("$page#") }
+            val next = a.cuts.firstOrNull { it.from.startsWith("$page#") }
+            buildList {
+                a.errorsFor(page).forEach { add("$page was reported: $it") }
+                if (shown == null) add("$page never started")
+                val late = next?.startedLateMs
+                if (late == null || late > LATER_MS) add("the page after $page started ${late?.toInt() ?: "no"} ms late")
+            }
+        }
+
         /** The check at 30 s, two waits of 3 s for an answer, and 2 s for the renderer to die, with room. */
         private const val HANG_NOTICED_MS = 42_000L
 
@@ -521,6 +538,14 @@ data class Scenario(
                 listOf(playlist("image_jpg", "page_busy_on_screen", "page_hangs_on_screen", "page_timer", "h264_1080p30", "page_timer")),
                 failing = setOf("page_hangs_on_screen"),
                 check = hangIsNoticed,
+            ),
+            Scenario(
+                "busy_loading_texture", texture,
+                // A page on screen while the busy one loads: the two share the renderer, so killing
+                // it would blank this page too.
+                listOf(playlist("page_timer", "page_busy_loading", "page_timer", "image_jpg")),
+                failing = setOf("page_busy_loading"),
+                check = busyLoadIsLeftAlone,
             ),
         ).associateBy { it.name }
 

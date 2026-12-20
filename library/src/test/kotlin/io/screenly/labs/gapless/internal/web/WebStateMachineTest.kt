@@ -816,6 +816,37 @@ class WebStateMachineTest {
     }
 
     @Test
+    fun `a hung renderer counts as hung only after two missed checks`() {
+        rendererResponds = false
+        val item = page("https://example.com/hung")
+        machine.prepare(item)
+        val before = machine.renderState
+
+        machine.play(item)
+        advancePastPaintTimeout()
+
+        assertEquals(listOf<Any>(before.webViewB!!, before.webViewB!!), probed)
+        assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun `a page busy loading that misses one check and answers the next is swapped in, not killed`() {
+        val item = page("https://example.com/busy-load")
+        machine.prepare(item)
+        val before = machine.renderState
+        onProbe = { rendererResponds = probed.size != 1 }
+
+        machine.play(item)
+        advancePastPaintTimeout()
+
+        assertEquals(2, probed.size)
+        assertTrue(errors.isEmpty())
+        assertEquals(listOf(item.playbackId), shown)
+        assertSame(before.webViewA, machine.renderState.webViewA)
+        assertSame(before.webViewB, machine.renderState.webViewB)
+    }
+
+    @Test
     fun `a renderer that hangs while its page is on screen is replaced and the page reported`() {
         val item = show("https://example.com/hangs-later")
         val before = machine.renderState
@@ -883,6 +914,21 @@ class WebStateMachineTest {
         attachViews()
         val hidden = if (machine.renderState.activeSlot == 0) machine.renderState.webViewB!! else machine.renderState.webViewA!!
         assertEquals(next.url, shadowOf(hidden).lastLoadedUrl)
+    }
+
+    @Test
+    fun `a refresh busy loading that misses one check and answers the next keeps the renderer`() {
+        val next = page("https://example.com/next")
+        refreshingWithNextStaged(next)
+        val before = machine.renderState
+        onProbe = { rendererResponds = probed.size != 1 }
+        advance(1_001) // the refresh borrows the hidden slot
+        advance(5_001) // and doesn't paint
+
+        assertEquals(2, probed.size)
+        assertTrue(errors.isEmpty())
+        assertSame(before.webViewA, machine.renderState.webViewA)
+        assertSame(before.webViewB, machine.renderState.webViewB)
     }
 
     @Test

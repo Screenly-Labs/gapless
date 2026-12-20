@@ -99,9 +99,13 @@ What still reaches you:
 - `PreloadError` for an asset that failed to load, including a staged clip whose player was replaced after
   an exception. For web assets this includes a device with no usable
   WebView, and a WebView whose renderer process crashed; the library replaces the crashed WebView instead
-  of letting Android kill the app. A page that doesn't paint within 5 seconds gets a quick script check:
-  if the renderer doesn't run it either, it has hung, so the library kills it, starts both web slots on a
-  fresh one and reports `PlaybackError` for the page instead of showing it. A hung renderer otherwise
+  of letting Android kill the app. A page that doesn't paint within 5 seconds gets a quick script check,
+  with 3 seconds to answer. A page whose own scripts keep the renderer busy misses that answer just as a
+  hung renderer does, so a missed answer gets a second check. If the renderer misses both, it has hung, so
+  the library kills it, starts both web slots on a fresh one and reports `PlaybackError` for the page
+  instead of showing it. A page that keeps its renderer busy for more than about 11 seconds from its cut
+  is taken for a hung one, and every page in the app shares that renderer, so the page on screen stops
+  moving meanwhile too. A hung renderer otherwise
   stops painting every page while its memory keeps growing. The page on screen is checked the same way
   every 30 seconds, so a renderer that hangs while it shows is caught too. Killing the renderer ends the app if a
   WebView of the app's own doesn't handle losing it; see

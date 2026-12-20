@@ -161,6 +161,8 @@ class Scenarios {
 
     @Test fun hung_on_screen_texture() = check("hung_on_screen_texture")
 
+    @Test fun busy_loading_texture() = check("busy_loading_texture")
+
     private fun check(name: String) {
         val scenario = Scenario.all.getValue(name)
         Results.clear(name)
