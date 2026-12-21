@@ -9,7 +9,7 @@
 | A change in what plays, how, or when | the reference page for it, and the signage guide page that gives advice on it |
 | A fix for something seen on a device | a unit test from the device's sequence, a device scenario if none would have caught it, and [traps](../signage/traps.md) if apps could hit it |
 | A new sample file | `samples/generate.py`, which writes `samples.json`; never edit the manifest by hand, since the next run of the generator overwrites it |
-| A new device scenario | `Scenario.kt`, a `@Test` method in `Scenarios.kt`, and [device scenarios](../device-scenarios.md) |
+| A new device scenario | `Scenario.all` in `Scenario.kt`, and [device scenarios](../device-scenarios.md) |
 | A device checked | [tested devices](../devices/README.md), and its page from `run.py --publish` |
 | An experiment that ends, kept or not | a section in [experiments](experiments.md) with what was tried, the numbers and the decision |
 

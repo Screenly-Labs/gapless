@@ -65,7 +65,17 @@ data class Scenario(
      * scenario after it.
      */
     val risky: Boolean = false,
+    /** Part of the quick run, which `run.py --quick` plays alone. */
+    val quick: Boolean = false,
 ) {
+    /** A way of drawing video, and the ending it gives the names of the scenarios played that way. */
+    enum class Path(val suffix: String, val config: GaplessVideoConfig) {
+        Texture("texture", GaplessVideoConfig()),
+        Surface("surface", GaplessVideoConfig(surfaceView = true)),
+        SurfaceControl("surface_control", GaplessVideoConfig(surfaceView = true, surfaceControlLayers = true)),
+        Compositor("compositor", GaplessVideoConfig(compositor = true)),
+    }
+
     sealed class Action {
         /** Changes the player's video config: in place, or by rebuilding the players. */
         data class Config(val config: GaplessVideoConfig) : Action()
@@ -87,10 +97,20 @@ data class Scenario(
     }
 
     companion object {
-        private val texture = GaplessVideoConfig()
-        private val surface = GaplessVideoConfig(surfaceView = true)
-        private val surfaceControl = GaplessVideoConfig(surfaceView = true, surfaceControlLayers = true)
-        private val compositor = GaplessVideoConfig(compositor = true)
+        private val texture = Path.Texture.config
+
+        /**
+         * This scenario played on each of [paths]: its name, which is the part before the path,
+         * gets the path's ending, and the path's config replaces its own. [quick] picks the paths
+         * that are part of the quick run.
+         */
+        private fun Scenario.on(vararg paths: Path, quick: Set<Path> = emptySet()): List<Scenario> =
+            paths.map { copy(name = "${name}_${it.suffix}", config = it.config, quick = it in quick) }
+
+        private val T = Path.Texture
+        private val S = Path.Surface
+        private val SC = Path.SurfaceControl
+        private val C = Path.Compositor
 
         private fun playlist(
             vararg names: String,
@@ -394,6 +414,17 @@ data class Scenario(
         /** How long after a cut the page's sound has to have stopped. */
         private const val SOUND_GRACE_NS = 500_000_000L
 
+        private val reuse = texture.copy(reuseDecoder = true)
+
+        private val HEVC = setOf("hevc_1080p30")
+        private val MIXED = setOf("hevc_1080p30", "vp9_1080p30")
+        private val UHD = setOf("hevc_2160p30", "h264_2160p30")
+
+        /** Portrait and landscape clips in turn, for a turned player. */
+        private fun rotatedClips() = playlist("h264_portrait", "h264_1080p30", "h264_portrait", "h264_1080p30")
+
+        private fun beyondCaps() = playlist("h264_1080p30", "broken_8k", "h264_1080p30", "h264_1080p30")
+
         private fun configChanges(base: GaplessVideoConfig) = listOf(
             8_000L to Action.Config(base.copy(stallTimeoutMs = 20_000)),
             20_000L to Action.Config(base.copy(stallTimeoutMs = 20_000, minBufferMs = 1_500)),
@@ -402,173 +433,145 @@ data class Scenario(
         /** Every scenario, by name. */
         val all: Map<String, Scenario> = listOf(
             // Two decoders, the default: every cut between videos is seamless.
-            Scenario("same_texture", texture, listOf(same()), videoCuts = seamless),
-            Scenario("same_surface", surface, listOf(same()), videoCuts = seamless),
-            Scenario("same_compositor", compositor, listOf(same()), videoCuts = seamless),
-            Scenario("mixed_texture", texture, listOf(mixed()), videoCuts = seamless, needs = setOf("hevc_1080p30", "vp9_1080p30")),
-            Scenario("mixed_surface", surface, listOf(mixed()), videoCuts = seamless, needs = setOf("hevc_1080p30", "vp9_1080p30")),
-            Scenario("mixed_compositor", compositor, listOf(mixed()), videoCuts = seamless, needs = setOf("hevc_1080p30", "vp9_1080p30")),
-            Scenario("mixed_surface_control", surfaceControl, listOf(mixed()), videoCuts = seamless, needs = setOf("hevc_1080p30", "vp9_1080p30")),
-            Scenario("fast_surface_control", surfaceControl, listOf(fast()), videoCuts = seamless),
-            Scenario("one_decoder_surface_control", surfaceControl, listOf(same()), maxVideoDecoders = 1, videoCuts = hard),
-            Scenario("high_fps_texture", texture, listOf(highFrameRates()), videoCuts = seamless, failing = setOf("h264_1080p120"), needs = setOf("hevc_1080p60", "vp9_1080p60"), check = highFrameRatesHold, limits = highFrameRatesShown),
-            Scenario("high_fps_surface", surface, listOf(highFrameRates()), videoCuts = seamless, failing = setOf("h264_1080p120"), needs = setOf("hevc_1080p60", "vp9_1080p60"), check = highFrameRatesHold, limits = highFrameRatesShown),
-            Scenario("high_fps_compositor", compositor, listOf(highFrameRates()), videoCuts = seamless, failing = setOf("h264_1080p120"), needs = setOf("hevc_1080p60", "vp9_1080p60"), check = highFrameRatesHold, limits = highFrameRatesShown),
-            Scenario("fast_texture", texture, listOf(fast()), videoCuts = seamless),
-            Scenario("fast_surface", surface, listOf(fast()), videoCuts = seamless),
-            Scenario("fast_compositor", compositor, listOf(fast()), videoCuts = seamless),
-            Scenario("content_texture", texture, listOf(content()), needs = setOf("hevc_1080p30")),
-            Scenario("content_surface", surface, listOf(content()), needs = setOf("hevc_1080p30")),
-            Scenario("content_compositor", compositor, listOf(content()), needs = setOf("hevc_1080p30")),
-            Scenario("sound_texture", texture, listOf(sound()), needs = setOf("hevc_1080p30")),
-            Scenario("sound_surface", surface, listOf(sound()), needs = setOf("hevc_1080p30")),
-            // A play() with nothing staged: the clip loads at the cut.
-            Scenario("unstaged_texture", texture, listOf(same()), staged = false),
-            // Clips played for less than their file.
-            Scenario("short_cut_texture", texture, listOf(playlist(*Array(7) { "h264_1080p30" }, durationMs = 3_000)), videoCuts = seamless),
-            // Each clip played ahead of time with a start time, as screens in step do.
-            Scenario("synced_texture", texture, listOf(same()), synced = true, videoCuts = seamless),
-            Scenario("synced_surface", surface, listOf(same()), synced = true, videoCuts = seamless),
-            Scenario("synced_compositor", compositor, listOf(same()), synced = true, videoCuts = seamless),
-            Scenario("synced_mixed_surface", surface, listOf(mixed()), synced = true, needs = setOf("hevc_1080p30", "vp9_1080p30")),
-            Scenario("synced_reuse_texture", texture.copy(reuseDecoder = true), listOf(same()), synced = true, videoCuts = reused),
-            // One decoder reused from clip to clip.
-            Scenario("reuse_same_texture", texture.copy(reuseDecoder = true), listOf(same()), videoCuts = reused),
-            Scenario("reuse_fast_texture", texture.copy(reuseDecoder = true), listOf(fast()), videoCuts = reused),
-            // Clips that can't share a decoder go back to two.
-            Scenario("reuse_mixed_texture", texture.copy(reuseDecoder = true), listOf(mixed()), needs = setOf("hevc_1080p30", "vp9_1080p30")),
-            Scenario("reuse_hard_cuts_texture", texture.copy(reuseDecoder = true), listOf(same()), maxVideoDecoders = 1, videoCuts = reused),
-            // Cuts set off part way through a clip, as a button or a sensor would.
-            Scenario("trigger_texture", texture, listOf(same()), cutAt = 0.4, videoCuts = seamless),
-            Scenario("trigger_surface", surface, listOf(same()), cutAt = 0.4, videoCuts = seamless),
-            Scenario("trigger_reuse_texture", texture.copy(reuseDecoder = true), listOf(same()), cutAt = 0.4, videoCuts = setOf(Cut.Seek)),
-            // Hard cuts: one decoder for the player.
-            Scenario("one_decoder_texture", texture, listOf(same()), maxVideoDecoders = 1, videoCuts = hard),
-            Scenario("one_decoder_surface", surface, listOf(same()), maxVideoDecoders = 1, videoCuts = hard),
-            Scenario("one_decoder_compositor", compositor, listOf(same()), maxVideoDecoders = 1, videoCuts = hard),
+            Scenario("same", texture, listOf(same()), videoCuts = seamless).on(T, S, C, quick = setOf(T, S)),
+            Scenario("mixed", texture, listOf(mixed()), videoCuts = seamless, needs = MIXED).on(T, S, C, SC),
+            Scenario("fast", texture, listOf(fast()), videoCuts = seamless).on(T, S, C, SC),
             Scenario(
-                "one_decoder_images_texture", texture, maxVideoDecoders = 1,
-                players = listOf(playlist("h264_1080p30", "image_jpg", "h264_1080p30", "image_png", "hevc_1080p30", "h264_1080p30")),
-                needs = setOf("hevc_1080p30"), check = seamlessAfterImages,
+                "high_fps", texture, listOf(highFrameRates()), videoCuts = seamless, failing = setOf("h264_1080p120"),
+                needs = setOf("hevc_1080p60", "vp9_1080p60"), check = highFrameRatesHold, limits = highFrameRatesShown,
+            ).on(T, S, C),
+            Scenario("content", texture, listOf(content()), needs = HEVC).on(T, S, C, quick = setOf(T)),
+            Scenario("sound", texture, listOf(sound()), needs = HEVC).on(T, S),
+            // A play() with nothing staged: the clip loads at the cut.
+            listOf(Scenario("unstaged_texture", texture, listOf(same()), staged = false)),
+            // Clips played for less than their file.
+            listOf(Scenario("short_cut_texture", texture, listOf(playlist(*Array(7) { "h264_1080p30" }, durationMs = 3_000)), videoCuts = seamless)),
+            // Each clip played ahead of time with a start time, as screens in step do.
+            Scenario("synced", texture, listOf(same()), synced = true, videoCuts = seamless).on(T, S, C),
+            Scenario("synced_mixed", texture, listOf(mixed()), synced = true, needs = MIXED).on(S),
+            listOf(Scenario("synced_reuse_texture", reuse, listOf(same()), synced = true, videoCuts = reused)),
+            // One decoder reused from clip to clip; clips that can't share one go back to two.
+            listOf(
+                Scenario("reuse_same_texture", reuse, listOf(same()), videoCuts = reused, quick = true),
+                Scenario("reuse_fast_texture", reuse, listOf(fast()), videoCuts = reused),
+                Scenario("reuse_mixed_texture", reuse, listOf(mixed()), needs = MIXED),
+                Scenario("reuse_hard_cuts_texture", reuse, listOf(same()), maxVideoDecoders = 1, videoCuts = reused),
+            ),
+            // Cuts set off part way through a clip, as a button or a sensor would.
+            Scenario("trigger", texture, listOf(same()), cutAt = 0.4, videoCuts = seamless).on(T, S),
+            listOf(Scenario("trigger_reuse_texture", reuse, listOf(same()), cutAt = 0.4, videoCuts = setOf(Cut.Seek))),
+            // Hard cuts: one decoder for the player.
+            Scenario("one_decoder", texture, listOf(same()), maxVideoDecoders = 1, videoCuts = hard).on(T, S, C, SC),
+            listOf(
+                Scenario(
+                    "one_decoder_images_texture", texture, maxVideoDecoders = 1,
+                    players = listOf(playlist("h264_1080p30", "image_jpg", "h264_1080p30", "image_png", "hevc_1080p30", "h264_1080p30")),
+                    needs = HEVC, check = seamlessAfterImages,
+                ),
             ),
             // Two players side by side, each with its own schedule.
-            Scenario("players_texture", texture, sideBySide("h264_1080p30", "hevc_1080p30"), needs = setOf("hevc_1080p30")),
-            Scenario("players_surface", surface, sideBySide("h264_1080p30", "hevc_1080p30"), needs = setOf("hevc_1080p30")),
-            Scenario("players_compositor", compositor, sideBySide("h264_1080p30", "hevc_1080p30"), needs = setOf("hevc_1080p30")),
+            Scenario("players", texture, sideBySide("h264_1080p30", "hevc_1080p30"), needs = HEVC).on(T, S, C),
             // A page's own video must stay beneath an image in the player above.
-            Scenario("page_video_under_texture", texture, pageVideoUnderImage(), actions = screenshotsOverPage, check = imageStaysAbovePage),
+            listOf(Scenario("page_video_under_texture", texture, pageVideoUnderImage(), actions = screenshotsOverPage, check = imageStaysAbovePage)),
             // Two players sharing two decoders: staged clips lose theirs to the other player and cut hard.
-            Scenario("players_budget_texture", texture, sideBySide("h264_1080p30", "hevc_1080p30"), maxVideoDecoders = 2, needs = setOf("hevc_1080p30")),
-            Scenario("players_budget_surface", surface, sideBySide("h264_1080p30", "hevc_1080p30"), maxVideoDecoders = 2, needs = setOf("hevc_1080p30")),
+            Scenario("players_budget", texture, sideBySide("h264_1080p30", "hevc_1080p30"), maxVideoDecoders = 2, needs = HEVC).on(T, S),
             // One decoder for two players, with clips over the limit refused: the second player gets none.
-            Scenario(
-                "players_reject_texture", texture,
-                sideBySide("h264_1080p30", "hevc_1080p30", n = 3), maxVideoDecoders = 1, needs = setOf("hevc_1080p30"),
-                failing = setOf("hevc_1080p30"), staggerMs = 1_500, check = rejectsOverLimit,
+            listOf(
+                Scenario(
+                    "players_reject_texture", texture,
+                    sideBySide("h264_1080p30", "hevc_1080p30", n = 3), maxVideoDecoders = 1, needs = HEVC,
+                    failing = setOf("hevc_1080p30"), staggerMs = 1_500, check = rejectsOverLimit,
+                ),
             ),
             // Video above a strip of pages and images in a second player.
-            Scenario("strip_texture", texture, videoAndStrip(), needs = setOf("hevc_1080p30")),
-            Scenario("strip_surface", surface, videoAndStrip(), needs = setOf("hevc_1080p30")),
-            Scenario("strip_compositor", compositor, videoAndStrip(), needs = setOf("hevc_1080p30")),
-            // A rotated player, which plays on TextureViews even when SurfaceViews are asked for.
-            Scenario(
-                "rotated", surface, listOf(playlist("h264_portrait", "h264_1080p30", "h264_portrait", "h264_1080p30")),
-                rotation = GaplessRotation.Deg90, videoCuts = seamless, check = drawnOnTextures,
-            ),
-            // A rotated player on the compositor, which turns the picture itself.
-            Scenario(
-                "rotated_compositor", compositor, listOf(playlist("h264_portrait", "h264_1080p30", "h264_portrait", "h264_1080p30")),
-                rotation = GaplessRotation.Deg90, videoCuts = seamless,
+            Scenario("strip", texture, videoAndStrip(), needs = HEVC).on(T, S, C),
+            listOf(
+                // A rotated player, which plays on TextureViews even when SurfaceViews are asked for.
+                Scenario("rotated", S.config, listOf(rotatedClips()), rotation = GaplessRotation.Deg90, videoCuts = seamless, check = drawnOnTextures),
+                // A rotated player on the compositor, which turns the picture itself.
+                Scenario("rotated_compositor", C.config, listOf(rotatedClips()), rotation = GaplessRotation.Deg90, videoCuts = seamless),
             ),
             // The app's own Compose UI as an asset, between clips, a page and an image.
-            Scenario("app_content_texture", texture, listOf(appContent()), needs = setOf("hevc_1080p30"), check = appContentOnTime),
-            Scenario("app_content_surface", surface, listOf(appContent()), needs = setOf("hevc_1080p30"), check = appContentOnTime),
-            Scenario("app_content_compositor", compositor, listOf(appContent()), needs = setOf("hevc_1080p30"), check = appContentOnTime),
+            Scenario("app_content", texture, listOf(appContent()), needs = HEVC, check = appContentOnTime).on(T, S, C),
             // Whole-screen layouts on two players, each change cut on both at one time.
-            Scenario("layouts_texture", texture, emptyList(), steps = layouts(), needs = setOf("hevc_1080p30"), check = layoutKeepsClip),
+            listOf(Scenario("layouts_texture", texture, emptyList(), steps = layouts(), needs = HEVC, check = layoutKeepsClip)),
             // Clips above 1080p.
-            Scenario("uhd_texture", texture, listOf(uhd()), needs = setOf("hevc_2160p30", "h264_2160p30")),
-            Scenario("uhd_surface", surface, listOf(uhd()), needs = setOf("hevc_2160p30", "h264_2160p30")),
-            Scenario("uhd_compositor", compositor, listOf(uhd()), needs = setOf("hevc_2160p30", "h264_2160p30")),
-            Scenario("uhd_mixed_texture", texture, listOf(uhdMixed()), needs = setOf("hevc_2160p30", "h264_2160p30")),
-            Scenario("uhd_pages_texture", texture, listOf(uhdPages()), needs = setOf("hevc_2160p30", "h264_2160p30")),
-            Scenario("uhd_pages_surface", surface, listOf(uhdPages()), needs = setOf("hevc_2160p30", "h264_2160p30")),
-            Scenario("uhd_shapes_texture", texture, listOf(uhdShapes()), failing = shapes, needs = setOf("hevc_2160p30"), check = shapesPlayOrAreRefused),
-            Scenario("uhd_shapes_surface", surface, listOf(uhdShapes()), failing = shapes, needs = setOf("hevc_2160p30"), check = shapesPlayOrAreRefused),
+            Scenario("uhd", texture, listOf(uhd()), needs = UHD).on(T, S, C),
+            listOf(Scenario("uhd_mixed_texture", texture, listOf(uhdMixed()), needs = UHD, quick = true)),
+            Scenario("uhd_pages", texture, listOf(uhdPages()), needs = UHD).on(T, S),
+            Scenario("uhd_shapes", texture, listOf(uhdShapes()), failing = shapes, needs = setOf("hevc_2160p30"), check = shapesPlayOrAreRefused).on(T, S),
             // A clip no decoder declares it can play: refused at once, or tried when asked to be.
-            Scenario("beyond_caps_texture", texture, listOf(playlist("h264_1080p30", "broken_8k", "h264_1080p30", "h264_1080p30")), failing = setOf("broken_8k")),
-            Scenario(
-                "beyond_caps_tried_texture", texture.copy(playBeyondDecoderCapabilities = true),
-                listOf(playlist("h264_1080p30", "broken_8k", "h264_1080p30", "h264_1080p30")), failing = setOf("broken_8k"),
-                risky = true,
+            listOf(
+                Scenario("beyond_caps_texture", texture, listOf(beyondCaps()), failing = setOf("broken_8k")),
+                Scenario("beyond_caps_tried_texture", texture.copy(playBeyondDecoderCapabilities = true), listOf(beyondCaps()), failing = setOf("broken_8k"), risky = true),
             ),
             // Settings changed while playing: one applied in place, then one that rebuilds the players.
-            Scenario("config_change_texture", texture, listOf(same()), actions = configChanges(texture)),
-            Scenario("config_change_surface", surface, listOf(same()), actions = configChanges(surface)),
-            Scenario("config_change_compositor", compositor, listOf(same()), actions = configChanges(compositor)),
+            listOf(T, S, C).map { Scenario("config_change_${it.suffix}", it.config, listOf(same()), actions = configChanges(it.config)) },
             // The app sent to the background and back, recreated, and told memory is low.
-            Scenario("background_texture", texture, listOf(content()), needs = setOf("hevc_1080p30"), actions = listOf(9_000L to Action.Background(5_000))),
-            Scenario("background_surface", surface, listOf(content()), needs = setOf("hevc_1080p30"), actions = listOf(9_000L to Action.Background(5_000))),
-            Scenario("background_compositor", compositor, listOf(content()), needs = setOf("hevc_1080p30"), actions = listOf(9_000L to Action.Background(5_000))),
-            Scenario("recreate_texture", texture, listOf(content()), needs = setOf("hevc_1080p30"), actions = listOf(9_000L to Action.Recreate, 22_000L to Action.Recreate)),
-            Scenario(
-                "trim_memory_texture", texture, listOf(content()), needs = setOf("hevc_1080p30"),
-                actions = listOf(5_000L to Action.TrimMemory("RUNNING_CRITICAL"), 15_000L to Action.TrimMemory("RUNNING_CRITICAL")),
+            Scenario("background", texture, listOf(content()), needs = HEVC, actions = listOf(9_000L to Action.Background(5_000))).on(T, S, C),
+            listOf(
+                Scenario("recreate_texture", texture, listOf(content()), needs = HEVC, actions = listOf(9_000L to Action.Recreate, 22_000L to Action.Recreate)),
+                Scenario(
+                    "trim_memory_texture", texture, listOf(content()), needs = HEVC,
+                    actions = listOf(5_000L to Action.TrimMemory("RUNNING_CRITICAL"), 15_000L to Action.TrimMemory("RUNNING_CRITICAL")),
+                ),
             ),
             // Images and pages: animations over several loops, images and pages back to back, a page
             // first, a page's sound stopping when it leaves the screen, and pages in two players.
-            Scenario("animated_texture", texture, listOf(animated(loops = 4)), check = animationsKeepUp),
-            Scenario(
-                "images_texture", texture,
-                listOf(playlist(*Array(2) { listOf("image_jpg", "image_png", "image_webp", "image_portrait", "image_4k", "image_huge", "image_small", "image_alpha") }.flatMap { it }.toTypedArray())),
-            ),
-            Scenario("pages_texture", texture, listOf(playlist("page_timer", "page_script", "page_viewport", "page_timer", "page_script", "page_viewport", "image_png", "page_timer"))),
-            Scenario(
-                "page_sound_texture", texture,
-                listOf(playlist(*Array(3) { listOf("page_sound", "h264_720p30_silent", "image_jpg") }.flatMap { it }.toTypedArray())),
-                check = pageGoesQuiet,
-            ),
-            Scenario(
-                "players_pages_texture", texture,
-                listOf(
-                    playlist("page_timer", "image_png", "h264_1080p30", "page_timer", "image_jpg", "page_timer", placement = GaplessPlacement(0f, 0f, 0.5f, 1f)),
-                    playlist("image_jpg", "page_timer", "page_script", "h264_720p30", "page_timer", "image_png", placement = GaplessPlacement(0.5f, 0f, 0.5f, 1f)),
+            listOf(
+                Scenario("animated_texture", texture, listOf(animated(loops = 4)), check = animationsKeepUp),
+                Scenario(
+                    "images_texture", texture,
+                    listOf(playlist(*Array(2) { listOf("image_jpg", "image_png", "image_webp", "image_portrait", "image_4k", "image_huge", "image_small", "image_alpha") }.flatMap { it }.toTypedArray())),
+                ),
+                Scenario("pages_texture", texture, listOf(playlist("page_timer", "page_script", "page_viewport", "page_timer", "page_script", "page_viewport", "image_png", "page_timer"))),
+                Scenario(
+                    "page_sound_texture", texture,
+                    listOf(playlist(*Array(3) { listOf("page_sound", "h264_720p30_silent", "image_jpg") }.flatMap { it }.toTypedArray())),
+                    check = pageGoesQuiet,
+                ),
+                Scenario(
+                    "players_pages_texture", texture,
+                    listOf(
+                        playlist("page_timer", "image_png", "h264_1080p30", "page_timer", "image_jpg", "page_timer", placement = GaplessPlacement(0f, 0f, 0.5f, 1f)),
+                        playlist("image_jpg", "page_timer", "page_script", "h264_720p30", "page_timer", "image_png", placement = GaplessPlacement(0.5f, 0f, 0.5f, 1f)),
+                    ),
+                ),
+                // Files with sound and no video, given as videos: played over the player's background,
+                // started on time, and the clips after them play.
+                Scenario(
+                    "audio_only_texture", texture,
+                    listOf(playlist("h264_1080p30", "audio_only_m4a", "h264_1080p30", "audio_only_mp3", "h264_1080p30", volume = 1f)),
+                    check = audioOnlyPlays,
+                ),
+                // Broken files and pages, which have to be got past.
+                Scenario("broken_texture", texture, listOf(broken()), failing = setOf("broken_garbage", "broken_truncated", "broken_missing")),
+                Scenario(
+                    "broken_pages_texture", texture,
+                    // An image before the crashing page: every page in the app shares one renderer, so a
+                    // page on screen while the next one crashes it is lost too, and reported.
+                    listOf(playlist("image_jpg", "page_crash", "page_timer", "page_hung", "page_timer", "h264_1080p30")),
+                    failing = setOf("page_crash", "page_hung"),
+                ),
+                Scenario(
+                    "hung_on_screen_texture", texture,
+                    // A page is staged behind the one that hangs: it shares the renderer, so it is lost too.
+                    listOf(playlist("image_jpg", "page_busy_on_screen", "page_hangs_on_screen", "page_timer", "h264_1080p30", "page_timer")),
+                    failing = setOf("page_hangs_on_screen"),
+                    check = hangIsNoticed,
+                ),
+                Scenario(
+                    "busy_loading_texture", texture,
+                    // A page on screen while the busy one loads: the two share the renderer, so killing
+                    // it would blank this page too.
+                    listOf(playlist("page_timer", "page_busy_loading", "page_timer", "image_jpg")),
+                    failing = setOf("page_busy_loading"),
+                    check = busyLoadIsLeftAlone,
                 ),
             ),
-            // Files with sound and no video, given as videos: played over the player's background,
-            // started on time, and the clips after them play.
-            Scenario(
-                "audio_only_texture", texture,
-                listOf(playlist("h264_1080p30", "audio_only_m4a", "h264_1080p30", "audio_only_mp3", "h264_1080p30", volume = 1f)),
-                check = audioOnlyPlays,
-            ),
-            // Broken files and pages, which have to be got past.
-            Scenario("broken_texture", texture, listOf(broken()), failing = setOf("broken_garbage", "broken_truncated", "broken_missing")),
-            Scenario(
-                "broken_pages_texture", texture,
-                // An image before the crashing page: every page in the app shares one renderer, so a
-                // page on screen while the next one crashes it is lost too, and reported.
-                listOf(playlist("image_jpg", "page_crash", "page_timer", "page_hung", "page_timer", "h264_1080p30")),
-                failing = setOf("page_crash", "page_hung"),
-            ),
-            Scenario(
-                "hung_on_screen_texture", texture,
-                // A page is staged behind the one that hangs: it shares the renderer, so it is lost too.
-                listOf(playlist("image_jpg", "page_busy_on_screen", "page_hangs_on_screen", "page_timer", "h264_1080p30", "page_timer")),
-                failing = setOf("page_hangs_on_screen"),
-                check = hangIsNoticed,
-            ),
-            Scenario(
-                "busy_loading_texture", texture,
-                // A page on screen while the busy one loads: the two share the renderer, so killing
-                // it would blank this page too.
-                listOf(playlist("page_timer", "page_busy_loading", "page_timer", "image_jpg")),
-                failing = setOf("page_busy_loading"),
-                check = busyLoadIsLeftAlone,
-            ),
-        ).associateBy { it.name }
-
-        /** The scenarios of the quick run. */
-        val quick = listOf("same_texture", "same_surface", "content_texture", "reuse_same_texture", "uhd_mixed_texture")
+        ).flatten().also { list ->
+            val twice = list.groupBy { it.name }.filterValues { it.size > 1 }.keys
+            check(twice.isEmpty()) { "scenarios named twice: $twice" }
+        }.associateBy { it.name }
     }
 }
