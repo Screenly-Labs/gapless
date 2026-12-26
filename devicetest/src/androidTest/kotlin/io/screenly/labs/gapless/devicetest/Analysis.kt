@@ -1,6 +1,5 @@
 package io.screenly.labs.gapless.devicetest
 
-import io.screenly.labs.gapless.GaplessAsset
 import io.screenly.labs.gapless.GaplessDiagnosticsApi
 import io.screenly.labs.gapless.GaplessEvent
 import java.util.UUID
@@ -396,9 +395,6 @@ class Analysis(private val scenario: Scenario, private val run: ScenarioRunner.R
 
     /** How many times [assetId] was reported started. */
     fun startsOf(assetId: String): Int = events.count { it is GaplessEvent.Started && it.asset.id == assetId }
-
-    /** How many video decoders player [player] opened. */
-    fun decodersOpenedOn(player: Int): Int = recorder.decoders.count { it.player == player && it.opened }
 
     /** Display mode changes while playing, as width x height @ Hz. */
     val modeChanges: List<String> = recorder.modes.toList().zipWithNext().filter { (a, b) ->
