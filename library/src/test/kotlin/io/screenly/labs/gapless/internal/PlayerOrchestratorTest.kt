@@ -2,7 +2,6 @@ package io.screenly.labs.gapless.internal
 
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
-import io.screenly.labs.gapless.GaplessAsset
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope

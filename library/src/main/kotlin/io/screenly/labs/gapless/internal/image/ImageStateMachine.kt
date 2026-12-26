@@ -24,7 +24,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import io.screenly.labs.gapless.internal.Engine
-import io.screenly.labs.gapless.internal.Framing
 import io.screenly.labs.gapless.internal.PlaybackItem
 import io.screenly.labs.gapless.internal.placedBox
 import kotlinx.coroutines.launch

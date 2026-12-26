@@ -19,7 +19,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.screenly.labs.gapless.GaplessAudioInfo
 import io.screenly.labs.gapless.internal.video.PlaybackThread
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /** Plays audio tracks back to back with Media3's playlist, which trims encoder padding between them. */

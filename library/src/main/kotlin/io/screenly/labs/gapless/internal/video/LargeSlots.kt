@@ -20,8 +20,6 @@ internal class LargeSlots(private val guard: LargeVideoGuard) {
 
     fun isLarge(slot: Int): Boolean? = large[slot]
 
-    fun isSizing(slot: Int): Boolean = sizing[slot]
-
     /** A new clip, of [sizeHint] if declared, is in [slot]. */
     fun reset(slot: Int, sizeHint: ContentSize?) {
         large[slot] = LargeVideoGuard.isLarge(sizeHint)
