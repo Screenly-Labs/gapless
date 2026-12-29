@@ -27,6 +27,30 @@ The script uses `adb` as it is set up, so `ANDROID_SERIAL` and `ANDROID_ADB_SERV
 
 The scenarios also run as ordinary instrumented tests (`./gradlew :devicetest:connectedDebugAndroidTest`), which gives pass or fail but no report.
 
+### Without building
+
+Every CI run keeps the APKs it built, so a device can be tested with adb and Python, and without the Android build tools. Clone the repo, open the latest passing [CI run on master](https://github.com/Screenly-Labs/gapless/actions/workflows/ci.yml?query=branch%3Amaster+is%3Asuccess), and download the `test-apks` artifact from the bottom of its page. GitHub asks you to sign in for that, and deletes artifacts after 90 days. Check out the commit the run was for, so the script matches the APKs, then unzip the artifact in the repo root:
+
+```bash
+unzip test-apks.zip
+devicetest/run.py --quick --skip-build
+```
+
+The artifact has the sample app too. To run `samples/check/check.sh` with it:
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+CHECK_SKIP_INSTALL=1 samples/check/check.sh quick
+```
+
+Each CI run signs its APKs with a new debug key, so Android refuses to install one over a copy from another build. Uninstall the old copy first:
+
+```bash
+adb uninstall io.screenly.labs.gapless.sample
+adb uninstall io.screenly.labs.gapless.devicetest
+adb uninstall io.screenly.labs.gapless.devicetest.test
+```
+
 ## The scenarios
 
 ### Ways of cutting
