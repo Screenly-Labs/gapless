@@ -33,6 +33,18 @@ jobs:
       - name: Build library, sample app and device scenarios
         run: ./gradlew :library:assembleDebug :probe:assembleDebug :app:assembleDebug :devicetest:assembleDebug :devicetest:assembleDebugAndroidTest
 
+      # The zip keeps the paths from the repo root, so unzipped there the APKs are where
+      # devicetest/run.py --skip-build looks for them.
+      - name: Upload the sample and scenario APKs
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            devicetest/build/outputs/apk/debug/devicetest-debug.apk
+            devicetest/build/outputs/apk/androidTest/debug/devicetest-debug-androidTest.apk
+          if-no-files-found: error
+
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v7.0.2
